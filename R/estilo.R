@@ -43,3 +43,11 @@ mapa_arg <- function(relleno = "#f4f4f1", borde = "#c4c4bc") {
   m <- data.table::fread(f, encoding = "UTF-8")
   geom_polygon(data = m, aes(lon, lat, group = grupo), fill = relleno, colour = borde, linewidth = .3, inherit.aes = FALSE)
 }
+# Significancia en los gráficos de puntos con IC: punto lleno si el IC excluye la referencia
+# (0 en diferencias y aportes, 1 en razones de chances), vacío si la incluye. El vacío va relleno
+# de blanco (fill = "white" en la capa) para que tape la línea del intervalo.
+sig_ic <- function(li, ls, ref = 0) factor(li > ref | ls < ref, c(TRUE, FALSE))
+escala_sig <- function(ref = 0, leyenda = TRUE, orden = 2) list(
+  scale_shape_manual(values = c(`TRUE` = 16, `FALSE` = 21), breaks = c("TRUE", "FALSE"), name = NULL,
+                     labels = paste0("IC ", c("excluye", "incluye"), " el ", ref), guide = if (leyenda) "legend" else "none"),
+  if (leyenda) guides(shape = guide_legend(order = orden, override.aes = list(colour = TINTA, fill = "white", linetype = 0, linewidth = 0))))

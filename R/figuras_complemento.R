@@ -20,11 +20,11 @@ es[, `:=`(escalon = factor(sub("^([0-9])\\..*", "\\1", paso), 1:3, ESC),
 pd <- position_dodge(width = -.6)
 G("escalera", ggplot(es, aes(dif, edad, colour = escalon, group = escalon)) + scale_y_discrete() + bandas(3) +
   geom_vline(xintercept = 0, linetype = 2, linewidth = .9, colour = "#14213d") +
-  geom_linerange(aes(xmin = li, xmax = ls), linewidth = 1.2, position = pd) + geom_point(size = 4, position = pd) +
+  geom_linerange(aes(xmin = li, xmax = ls), linewidth = 1.2, position = pd) + geom_point(aes(shape = sig_ic(li, ls)), size = 4, position = pd, fill = "white", stroke = 1.4) + escala_sig() + guides(colour = guide_legend(order = 1)) +
   facet_wrap(~factor) + scale_colour_manual(values = setNames(c("#a8b0bd", "#4f95e2", "#0d366b"), ESC)) +
   scale_x_continuous(breaks = c(-10, 0, 10), labels = c("-10", "0", "+10")) +
   labs(x = "Diferencia de probabilidad de exceso de peso (puntos)", y = NULL) +
-  E + theme(panel.grid.major.y = element_blank(), panel.spacing = unit(1.6, "lines"), axis.text.y = element_text(colour = TINTA)), h = 5.4)
+  E + theme(legend.box = "vertical", legend.box.just = "left", legend.spacing.y = unit(2, "pt"), panel.grid.major.y = element_blank(), panel.spacing = unit(1.6, "lines"), axis.text.y = element_text(colour = TINTA)), h = 5.6)
 
 # 2. El eslabón: nivel educativo -> obesidad de los adultos ---------------------
 pa <- L("t16_padres.csv"); ad <- L("t17_adultos.csv")
@@ -56,7 +56,7 @@ GR <- c("6-9 (responde un adulto)" = "6-9 años · contesta un adulto", "10-12 (
 inf[, `:=`(g = factor(GR[grupo], unname(GR)), bl = factor(medida, rev(c("familiar", "socioeconómico", "conductual")), rev(c("Familia", "Socioeconómico", "Conducta"))))]
 pd3 <- position_dodge(width = -.75)
 G("informante", ggplot(inf, aes(valor, bl, colour = g, group = g)) + scale_y_discrete() + bandas(3) + geom_vline(xintercept = 0, colour = TINTA, linewidth = .6) +
-  geom_linerange(aes(xmin = li, xmax = ls), linewidth = 1.5, position = pd3) + geom_point(size = 4.6, position = pd3) +
+  geom_linerange(aes(xmin = li, xmax = ls), linewidth = 1.5, position = pd3) + geom_point(aes(shape = sig_ic(li, ls)), size = 4.6, position = pd3, fill = "white", stroke = 1.6) + escala_sig() + guides(colour = guide_legend(order = 1)) +
   geom_text(aes(x = ls, label = coma(valor, 1)), hjust = -.3, size = TX, colour = TINTA, position = pd3, show.legend = FALSE) +
   scale_colour_manual(values = c("#86b6ef", "#2a78d6", "#0d366b")) + scale_x_continuous(expand = expansion(mult = c(.03, .1)), labels = function(v) coma(v, 1)) +
   labs(x = "Puntos de devianza explicada (Shapley, IC 95 %)", y = NULL) +
@@ -126,12 +126,12 @@ pint <- unique(aj[, .(modelo, p_interaccion)]); fp <- function(p) ifelse(p < .00
 sub_int <- paste0("Superior vs. primario, mujeres frente a varones: p ", fp(pint$p_interaccion[1]), " (edad y región) y p ", fp(pint$p_interaccion[2]), " (con ingreso y hábitos)")
 aj[, y := as.integer(educ) + ifelse(modelo == MOD[1], .17, -.17)]
 G("adultos_ajuste", ggplot(aj, aes(dif, y, colour = modelo)) + bandas(2) + geom_vline(xintercept = 0, colour = TINTA, linewidth = .6) +
-  geom_linerange(aes(xmin = li, xmax = ls), linewidth = 1.6) + geom_point(size = 4.6) +
+  geom_linerange(aes(xmin = li, xmax = ls), linewidth = 1.6) + geom_point(aes(shape = sig_ic(li, ls)), size = 4.6, fill = "white", stroke = 1.6) + escala_sig() + guides(colour = guide_legend(order = 1)) +
   geom_text(aes(x = ls, label = coma(dif, 1)), hjust = -.3, size = TX - .6, colour = TINTA, show.legend = FALSE) +
   scale_y_continuous(breaks = 1:2, labels = levels(aj$educ), expand = expansion(add = .35)) +
   facet_wrap(~sexo, ncol = 1) + scale_colour_manual(values = setNames(c("#86b6ef", "#0d366b"), MOD)) +
   scale_x_continuous(breaks = seq(-20, 10, 5), labels = function(v) ifelse(v > 0, paste0("+", v), v), expand = expansion(mult = c(.03, .08))) +
   labs(x = "Diferencia de obesidad, en puntos porcentuales (IC 95 %)", y = NULL, subtitle = sub_int) +
-  E + theme(panel.grid.major.y = element_blank(), axis.text.y = element_text(colour = TINTA, size = 18), strip.text = element_text(size = 20),
+  E + theme(legend.box = "vertical", legend.box.just = "left", legend.spacing.y = unit(2, "pt"), panel.grid.major.y = element_blank(), axis.text.y = element_text(colour = TINTA, size = 18), strip.text = element_text(size = 20),
             plot.subtitle = element_text(size = 16, colour = "#444444")), h = 5.8)
 print(unique(aj[, .(modelo, p_interaccion)]))
