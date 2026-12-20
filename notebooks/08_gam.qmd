@@ -1,0 +1,187 @@
+---
+title: "08 · GAM: la forma de cada efecto, por edad y en el territorio"
+format: {html: {embed-resources: true}}
+execute: {warning: false, message: false}
+---
+
+Un GAM deja que cada variable continua tenga su curva y las suma:
+$\text{logit}\,\pi = \sum_k \gamma_k z_k + \sum_j f_j(x_j)$, con penalización sobre la curvatura de cada $f_j$.
+Con `select = TRUE` una curva que no aporta se reduce a cero.
+
+```{r}
+source("../R/curado_completo.R"); source("../R/modelado.R")
+suppressMessages({library(mgcv); library(ggplot2)})
+d <- curada; d$w <- d$peso / mean(d$peso)
+TODAS <- unlist(FAMILIAS, use.names = FALSE)
+x <- as.data.frame(d)[, TODAS]
+# faltantes: nivel propio en los factores; mediana más marca en los números
+for (v in names(x)) {
+  if (is.factor(x[[v]])) { x[[v]] <- addNA(x[[v]], ifany = TRUE); levels(x[[v]])[is.na(levels(x[[v]]))] <- "sin dato" }
+  else if (anyNA(x[[v]])) { x[[paste0(v, "_falta")]] <- as.numeric(is.na(x[[v]])); x[[v]][is.na(x[[v]])] <- median(x[[v]], na.rm = TRUE) }
+}
+# marcas idénticas entre sí se dejan una sola vez
+m <- grep("_falta$", names(x), value = TRUE); x[m[duplicated(as.list(x[m]))]] <- NULL
+datos <- cbind(x, y = d$exceso, w = d$w, grupo = d$grupo)
+pred <- setdiff(names(x), character(0))
+distintos <- sapply(x, function(v) if (is.numeric(v)) uniqueN(v) else 0)
+curvas <- setdiff(names(x)[distintos >= 8], "edad")
+lineales <- setdiff(names(x), c(curvas, "edad", "sexo"))
+termino <- function(v) sprintf("s(%s, k = %d)", v, min(6, distintos[[v]] - 1))
+formula_gam <- function(por_edad = character(0)) reformulate(c("sexo", "s(edad, by = sexo, k = 10)", lineales,
+  sapply(setdiff(curvas, por_edad), termino), if (length(por_edad)) c("grupo", sprintf("s(%s, by = grupo, k = 6)", por_edad))), "y")
+cat(length(curvas), "curvas y", length(lineales), "términos lineales o categóricos\n")
+```
+
+## Desempeño fuera de muestra
+
+Las frecuencias y los minutos tienen colas muy largas, así que se pasan a logaritmo y todas las curvas se recortan a los
+percentiles 1 y 99. Con las 128 variables a la vez el GAM sobreajusta: `select = TRUE` penaliza las curvas, no los
+términos lineales. Por eso, **dentro de cada entrenamiento**, el elastic net elige las variables (λ.1se) y el GAM se
+ajusta sobre esas. Mismos 10 pliegues que el elastic net y el boosting.
+
+```{r}
+for (v in curvas) {
+  if (grepl("^(frec_|min_)", v)) datos[[v]] <- log1p(datos[[v]])
+  q <- quantile(datos[[v]], c(.01, .99)); datos[[v]] <- pmin(pmax(datos[[v]], q[1]), q[2])
+}
+distintos[curvas] <- sapply(datos[curvas], uniqueN); curvas <- curvas[distintos[curvas] >= 8]
+lineales <- setdiff(names(x), c(curvas, "edad", "sexo"))
+termino <- function(v) sprintf("s(%s, k = %d)", v, min(6, distintos[[v]] - 1))
+formula_gam <- function(vars = names(x), por_edad = character(0)) reformulate(c("sexo", "s(edad, by = sexo, k = 10)",
+  setdiff(vars, c(curvas, "edad", "sexo")), sapply(setdiff(intersect(vars, curvas), por_edad), termino),
+  if (length(por_edad)) c("grupo", sprintf("s(%s, by = grupo, k = 6)", por_edad))), "y")
+
+f <- pliegues(d, 10)
+Xi <- matriz(as.data.frame(d)[, TODAS], TRUE)
+limpio <- function(z) gsub("[^A-Za-z0-9_]", "_", iconv(z, to = "ASCII//TRANSLIT"))
+elige <- function(i) {
+  cv <- cv.glmnet(Xi[i, ], d$exceso[i], family = "binomial", weights = d$w[i], alpha = .5, foldid = as.integer(factor(f[i])))
+  b <- as.matrix(coef(cv, s = "lambda.1se")); co <- setdiff(rownames(b)[b != 0], "(Intercept)")
+  names(x)[sapply(names(x), function(v) any(startsWith(co, limpio(v))))]
+}
+POR_EDAD <- intersect(c("imc_madre", "imc_padre", "ingreso_uc_imputado", "horas_sedentarias", "horas_sueno", "frec_bebidas_azuc"), curvas)
+ajusta <- function(fo, i) suppressWarnings(bam(fo, binomial, datos[i, ], weights = w, discrete = TRUE, select = TRUE, nthreads = 4))
+predice <- function(a, i) as.vector(predict(a, datos[i, ], type = "response"))
+P <- matrix(NA_real_, nrow(d), 3, dimnames = list(NULL, c("GAM, las 128 variables", "GAM, variables elegidas", "GAM, curvas por edad")))
+elegidas <- list()
+for (k in 1:10) {
+  tr <- f != k; te <- !tr; el <- elige(tr); elegidas[[k]] <- el
+  P[te, 1] <- predice(ajusta(formula_gam(), tr), te)
+  P[te, 2] <- predice(ajusta(formula_gam(el), tr), te)
+  P[te, 3] <- predice(ajusta(formula_gam(union(el, POR_EDAD), POR_EDAD), tr), te)
+}
+cat("Variables elegidas por pliegue:", range(lengths(elegidas)), "\n")
+oof <- readRDS("../outputs/oof_modelo.rds")[["Cuestionario con padres"]]
+todos <- cbind(oof[, c("elastic net", "boosting")], P, `elastic net + boosting + GAM` = rowMeans(cbind(oof[, 1:2], P[, 2])))
+rw <- pesos_replicados(d, B = 300)
+nula <- devianza(d$exceso, sapply(1:10, function(k) weighted.mean(d$exceso[f != k], d$w[f != k]))[f])
+t1 <- rbindlist(lapply(colnames(todos), function(mo) { p <- todos[, mo]
+  a <- apply(rw, 2, function(w) auc_pond(d$exceso, p, w))
+  data.table(modelo = mo, auc = auc_pond(d$exceso, p, d$peso), li = quantile(a, .025), ls = quantile(a, .975),
+             explicado = 100 * (1 - weighted.mean(devianza(d$exceso, p), d$w) / weighted.mean(nula, d$w)),
+             brier = weighted.mean((d$exceso - p)^2, d$peso)) }))
+fwrite(t1, "../outputs/t08_desempeno.csv"); knitr::kable(t1, digits = 3)
+```
+
+## Las curvas
+
+Modelo ajustado con todos los chicos sobre las variables elegidas más las que se quieren mirar. Las bandas no descuentan
+haber elegido las variables con los mismos datos.
+
+```{r}
+VER <- c("imc_madre", "imc_padre", "talla_madre", "ingreso_uc_imputado", "dias_desayuno", "frec_pasteleria", "horas_sedentarias", "hacinamiento")
+SEL <- union(elige(rep(TRUE, nrow(d))), VER)
+final <- ajusta(formula_gam(SEL), rep(TRUE, nrow(d)))
+s <- summary(final)
+tabla <- data.table(termino = rownames(s$s.table), gl = s$s.table[, "edf"], p = s$s.table[, ncol(s$s.table)])[order(p)]
+fwrite(tabla, "../outputs/t08_terminos.csv"); knitr::kable(head(tabla, 15), digits = 4, caption = "Los p son orientativos: ignoran los conglomerados")
+```
+
+```{r}
+#| fig-width: 11
+#| fig-height: 6.5
+# efecto parcial de cada variable, sin el resto
+parcial <- function(modelo, v, filtro = rep(TRUE, nrow(datos)), etiqueta = v, grupo = NULL) {
+  base <- datos[rep(1, 100), ]; if (!is.null(grupo)) base$grupo <- factor(grupo, levels(datos$grupo))
+  rango <- quantile(datos[[v]][filtro], c(.01, .99)); base[[v]] <- seq(rango[1], rango[2], length.out = 100)
+  X <- predict(modelo, base, type = "lpmatrix")
+  col <- grep(paste0("^s\\(", v, "[,)]"), colnames(X))
+  if (!is.null(grupo)) col <- grep(paste0("^s\\(", v, "\\):grupo", grupo, "\\."), colnames(X))
+  X[, -col] <- 0
+  ef <- as.vector(X %*% coef(modelo)); ee <- sqrt(rowSums((X %*% vcov(modelo)) * X))
+  data.table(variable = etiqueta, x = base[[v]], efecto = ef, li = ef - 2 * ee, ls = ef + 2 * ee)
+}
+ver <- intersect(VER, curvas)
+pa <- rbindlist(lapply(ver, function(v) parcial(final, v)))
+fwrite(pa, "../outputs/t08_curvas.csv")
+g <- ggplot(pa, aes(x, efecto)) + geom_hline(yintercept = 0, linetype = 2) + geom_ribbon(aes(ymin = li, ymax = ls), alpha = .2, fill = PALETA[1]) +
+  geom_line(linewidth = .9, colour = PALETA[1]) + facet_wrap(~factor(variable, ver), scales = "free_x", ncol = 4) + coord_cartesian(ylim = c(-1, 1.3)) +
+  labs(x = NULL, y = "Efecto parcial (logit)") + tema
+ggsave("../outputs/f08_curvas.png", g, width = 11, height = 6.5, dpi = 150); g
+```
+
+## ¿Las curvas cambian con la edad?
+
+```{r}
+#| fig-width: 11
+#| fig-height: 6
+porg <- ajusta(formula_gam(union(SEL, POR_EDAD), POR_EDAD), rep(TRUE, nrow(d)))
+pe <- rbindlist(lapply(POR_EDAD, function(v) rbindlist(lapply(EDADES, function(gr)
+  parcial(porg, v, datos$grupo == gr, v, gr)[, grupo := gr]))))
+g <- ggplot(pe, aes(x, efecto, colour = factor(grupo, EDADES), fill = factor(grupo, EDADES))) + geom_hline(yintercept = 0, linetype = 2) +
+  geom_ribbon(aes(ymin = li, ymax = ls), alpha = .12, colour = NA) + geom_line(linewidth = .9) +
+  facet_wrap(~factor(variable, POR_EDAD), scales = "free_x") + coord_cartesian(ylim = c(-1, 1.3)) +
+  scale_colour_manual(values = EDAD) + scale_fill_manual(values = EDAD) +
+  labs(x = NULL, y = "Efecto parcial (logit)", colour = "Edad", fill = "Edad") + tema
+ggsave("../outputs/f08_por_edad.png", g, width = 11, height = 6, dpi = 150); g
+```
+
+## Superficies: interacciones que se ven
+
+```{r}
+#| fig-width: 11
+#| fig-height: 4.8
+resto <- "sexo"
+ambos <- d$imc_madre > 0 & d$imc_padre > 0; ambos[is.na(ambos)] <- FALSE
+sup <- cbind(datos, sexo_ = datos$sexo)[ambos, ]
+s1 <- bam(y ~ sexo + te(edad, imc_madre, k = 6), binomial, datos[!is.na(d$imc_madre), ], weights = w, discrete = TRUE)
+s2 <- bam(y ~ sexo + s(edad, by = sexo) + te(imc_madre, imc_padre, k = 6), binomial, sup, weights = w, discrete = TRUE)
+malla <- function(m, a, b, na, nb) {
+  g <- expand.grid(a = seq(na[1], na[2], length.out = 70), b = seq(nb[1], nb[2], length.out = 70)); names(g) <- c(a, b)
+  g$sexo <- datos$sexo[1]; if (!"edad" %in% names(g)) g$edad <- 10
+  g$p <- 100 * predict(m, g, type = "response"); g
+}
+g1 <- ggplot(malla(s1, "edad", "imc_madre", c(2, 18), c(19, 40)), aes(edad, imc_madre, fill = p)) + geom_raster() +
+  geom_contour(aes(z = p), colour = "white") + scale_fill_gradient(low = AZUL_BAJO, high = AZUL_ALTO) + labs(x = "Edad del chico", y = "IMC de la madre", fill = "%") + tema
+g2 <- ggplot(malla(s2, "imc_madre", "imc_padre", c(19, 40), c(20, 38)), aes(imc_padre, imc_madre, fill = p)) + geom_raster() +
+  geom_contour(aes(z = p), colour = "white") + scale_fill_gradient(low = AZUL_BAJO, high = AZUL_ALTO) + labs(x = "IMC del padre", y = "IMC de la madre", fill = "%") + tema
+g <- patchwork::wrap_plots(g1, g2)
+ggsave("../outputs/f08_superficies.png", g, width = 11, height = 4.8, dpi = 150); g
+```
+
+## ¿Cuánto varía entre territorios?
+
+El código de `UPM` de las ciudades grandes es un radio censal de INDEC (provincia, departamento, fracción, radio). La
+lectura se verificó contra la región: cada provincia cae siempre en la región que le corresponde. Los demás conglomerados
+no traen departamento.
+
+```{r}
+upm <- crudo$UPM[match(d$id, crudo$id)]
+cod <- sprintf("%09.0f", as.numeric(upm)); con <- as.numeric(upm) >= 1e7
+dd <- datos[con, ]; dd$dpto <- factor(substr(cod[con], 1, 5)); dd$radio <- factor(cod[con]); dd$region <- d$region[con]
+cat("Chicos con departamento:", sum(con), "en", nlevels(dd$dpto), "departamentos y", nlevels(dd$radio), "radios\n")
+cobertura <- data.table(con_departamento = c("sí", "no"),
+  n = c(sum(con), sum(!con)), exceso = c(weighted.mean(d$exceso[con], d$peso[con]), weighted.mean(d$exceso[!con], d$peso[!con])),
+  quintil_ingreso = c(mean(d$IngHog_UC_QUINT_imp[con]), mean(d$IngHog_UC_QUINT_imp[!con])))
+knitr::kable(cobertura, digits = 3, caption = "¿En qué difieren los que no se pueden ubicar?")
+# componente de varianza del territorio: efecto aleatorio en la escala logit
+componente <- function(fo) {
+  a <- bam(update(fo, . ~ . + s(dpto, bs = "re") + s(radio, bs = "re")), binomial, dd, discrete = TRUE, select = TRUE, nthreads = 4)
+  v <- gam.vcomp(a); v <- if (is.list(v)) v$vc else v
+  sd <- v[c("s(dpto)", "s(radio)"), 1]; data.table(nivel = c("departamento", "radio"), desvio = sd, correlacion_intraclase = sd^2 / (sum(sd^2) + pi^2 / 3))
+}
+icc <- rbind(componente(y ~ sexo + s(edad, by = sexo))[, ajuste := "sexo y edad"],
+             suppressWarnings(componente(formula_gam(SEL)))[, ajuste := "cuestionario completo"])
+fwrite(icc, "../outputs/t08_territorio.csv"); knitr::kable(icc, digits = 4)
+fwrite(cobertura, "../outputs/t08_cobertura_geo.csv")
+```

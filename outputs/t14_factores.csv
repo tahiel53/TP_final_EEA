@@ -1,0 +1,25 @@
+bloque,var,de,a,etiqueta,grupo,n,dif,li,ls
+familiar,imc_m,normal,obesidad,Madre con obesidad (vs. peso normal),2-5,2196,8.43291590754602,2.13788564289353,14.3296276476386
+familiar,imc_p,normal,obesidad,Padre con obesidad (vs. peso normal),2-5,2196,6.24147727857381,-0.324831166679475,12.6687678187345
+socioeconómico,ingreso,5,1,Ingreso: quintil más bajo (vs. más alto),2-5,2196,-2.3290699712304,-8.52576583625045,5.01073600598717
+socioeconómico,educ,Secundario completo o más,Hasta secundario incompleto,Adultos sin secundario completo (vs. con),2-5,2196,-1.23979172831558,-7.51409704743267,5.29589170344572
+socioeconómico,cobertura,Obra social o prepaga,Solo pública,Solo cobertura pública (vs. obra social o prepaga),2-5,2196,-2.25842549953897,-8.04307530316435,2.99692503708494
+conductual,pantalla,menos de 2,4 o más,4 h o más sedentarias por día (vs. menos de 2),2-5,2196,3.80398334365569,-2.20113056702454,9.64929699266455
+conductual,desayuno,7,0 a 3,Desayuna 0 a 3 días (vs. todos),2-5,2196,3.30187045545396,-2.9537136382538,10.2418815630473
+conductual,bebidas,1 vez o menos,todos los días,Bebidas azucaradas a diario (vs. 1 vez o menos),2-5,2196,-0.229168169685789,-5.13614698549579,3.65090086832528
+familiar,imc_m,normal,obesidad,Madre con obesidad (vs. peso normal),6-9,2018,23.9736836611085,16.2618947037413,32.0246881323371
+familiar,imc_p,normal,obesidad,Padre con obesidad (vs. peso normal),6-9,2018,12.4817045913722,2.04209280067642,22.1272540666555
+socioeconómico,ingreso,5,1,Ingreso: quintil más bajo (vs. más alto),6-9,2018,-7.27044331238831,-18.0496927710058,3.76839099358973
+socioeconómico,educ,Secundario completo o más,Hasta secundario incompleto,Adultos sin secundario completo (vs. con),6-9,2018,2.69002008511539,-4.19794623540307,9.34057703941669
+socioeconómico,cobertura,Obra social o prepaga,Solo pública,Solo cobertura pública (vs. obra social o prepaga),6-9,2018,2.87019156472592,-3.36997260222696,9.6608333381892
+conductual,pantalla,menos de 2,4 o más,4 h o más sedentarias por día (vs. menos de 2),6-9,2018,-2.24644204725034,-9.43691588964458,6.17345706439784
+conductual,desayuno,7,0 a 3,Desayuna 0 a 3 días (vs. todos),6-9,2018,3.65071302377711,-5.12965114306342,11.5545753118088
+conductual,bebidas,1 vez o menos,todos los días,Bebidas azucaradas a diario (vs. 1 vez o menos),6-9,2018,-6.29805621628468,-13.5668200610582,0.979528821177462
+familiar,imc_m,normal,obesidad,Madre con obesidad (vs. peso normal),10-17,3817,27.955707320936,22.4888471430861,32.9762981788964
+familiar,imc_p,normal,obesidad,Padre con obesidad (vs. peso normal),10-17,3817,16.8202021000436,9.56619183289318,23.6960920754765
+socioeconómico,ingreso,5,1,Ingreso: quintil más bajo (vs. más alto),10-17,3817,-4.2626733504069,-11.7495434504843,3.97684443059501
+socioeconómico,educ,Secundario completo o más,Hasta secundario incompleto,Adultos sin secundario completo (vs. con),10-17,3817,-1.29056941568335,-5.5411813217941,2.8073414605158
+socioeconómico,cobertura,Obra social o prepaga,Solo pública,Solo cobertura pública (vs. obra social o prepaga),10-17,3817,-1.50850565119757,-7.28192510898536,3.71448301639977
+conductual,pantalla,menos de 2,4 o más,4 h o más sedentarias por día (vs. menos de 2),10-17,3817,7.61645930343636,2.31687725794592,13.3168370922577
+conductual,desayuno,7,0 a 3,Desayuna 0 a 3 días (vs. todos),10-17,3817,12.5477278059761,8.43018069826066,17.3427328178094
+conductual,bebidas,1 vez o menos,todos los días,Bebidas azucaradas a diario (vs. 1 vez o menos),10-17,3817,-8.79040299874627,-13.8874617022466,-3.31115224162982

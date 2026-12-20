@@ -1,0 +1,67 @@
+---
+title: "16 · ¿Por dónde pasa lo socioeconómico? Análisis en escalera"
+format: {html: {embed-resources: true}}
+execute: {warning: false, message: false}
+---
+
+El bloque socioeconómico aporta poco a la predicción. Eso no dice si actúa **a través** de la conducta o de la familia.
+Se estima la diferencia ajustada de probabilidad de cada factor socioeconómico en tres escalones: (1) ajustando solo por
+sexo, edad y región; (2) agregando la conducta; (3) agregando además el peso de la madre y del padre. Si la diferencia
+se achica al agregar un escalón, parte de la asociación pasa por lo agregado. Son asociaciones de un corte transversal:
+el orden de los escalones es un supuesto y no prueba mediación causal.
+
+La idea de la escalera viene del análisis de adultos (ENFR 2018), que se muestra como complemento en el
+cuaderno 17.
+
+```{r}
+source("../R/curado_completo.R")
+d <- copy(curada)
+cat3 <- function(x, cortes, etiquetas) { f <- cut(x, cortes, etiquetas, right = FALSE); f <- addNA(f); levels(f)[is.na(levels(f))] <- "sin dato"; f }
+d[, `:=`(
+  imc_m = cat3(imc_madre, c(0, 25, 30, Inf), c("normal", "sobrepeso", "obesidad")),
+  imc_p = cat3(imc_padre, c(0, 25, 30, Inf), c("normal", "sobrepeso", "obesidad")),
+  ingreso = factor(IngHog_UC_QUINT_imp),
+  educ = addNA(factor(Nivel_educacion_total)), cobertura = addNA(factor(Cobertura_salud)),
+  pantalla = cat3(horas_sedentarias, c(0, 2, 4, Inf), c("menos de 2", "2 a 4", "4 o más")),
+  desayuno = cat3(dias_desayuno, c(0, 4, 7, Inf), c("0 a 3", "4 a 6", "7")),
+  bebidas = cat3(frec_bebidas_azuc, c(0, 3, 7, Inf), c("1 vez o menos", "2 a 6", "todos los días")))]
+S <- data.table(var = c("ingreso", "educ", "cobertura"), de = c("5", "Secundario completo o más", "Obra social o prepaga"),
+                a = c("1", "Hasta secundario incompleto", "Solo pública"),
+                factor = c("Ingreso más bajo", "Sin secundario completo", "Solo cobertura pública"))
+pasos <- list("1. Sexo, edad y región" = character(), "2. + conducta" = c("pantalla", "desayuno", "bebidas"),
+              "3. + peso de los padres" = c("pantalla", "desayuno", "bebidas", "imc_m", "imc_p"))
+
+# Las tres variables socioeconómicas entran juntas en todos los escalones
+rd <- function(k, w) {
+  k$w <- w / mean(w[w > 0])
+  unlist(lapply(pasos, function(extra) {
+    a <- suppressWarnings(glm(reformulate(c("sexo", "edad", "region", S$var, extra), "exceso"), binomial, k, weights = w))
+    sapply(seq_len(nrow(S)), function(i) {
+      p <- function(nivel) { z <- copy(k); z[[S$var[i]]] <- factor(nivel, levels = levels(k[[S$var[i]]])); weighted.mean(suppressWarnings(predict(a, z, type = "response")), k$w) }
+      100 * (p(S$a[i]) - p(S$de[i])) })
+  }), use.names = FALSE)
+}
+base <- CJ(paso = names(pasos), factor = S$factor, sorted = FALSE)
+res <- rbindlist(lapply(levels(d$grupo), function(g) {
+  k <- droplevels(d[grupo == g]); est <- rd(k, k$peso)
+  R <- pesos_replicados(k, B = 400); rep <- apply(R, 2, function(w) rd(k, w))
+  # cambio entre el primer y el último escalón, con su propio intervalo
+  n <- nrow(S); cam <- est[2 * n + 1:n] - est[1:n]; cam_r <- rep[2 * n + 1:n, ] - rep[1:n, ]
+  data.table(base, grupo = g, dif = est, li = apply(rep, 1, quantile, .025), ls = apply(rep, 1, quantile, .975),
+             cambio = rep(cam, 3), cambio_li = rep(apply(cam_r, 1, quantile, .025), 3), cambio_ls = rep(apply(cam_r, 1, quantile, .975), 3)) }))
+fwrite(res, "../outputs/t16_escalera.csv"); knitr::kable(res, digits = 1)
+```
+
+## El eslabón con los padres, en los mismos hogares
+
+Proporción de madres y padres con obesidad según la educación de los adultos del hogar, en los hogares de los chicos de la muestra.
+
+```{r}
+h <- function(k, w) sapply(levels(droplevels(k$educ[!is.na(k$Nivel_educacion_total)])), function(e)
+  { i <- which(k$educ == e); c(madre = 100 * weighted.mean(k$imc_madre[i] >= 30, w[i], na.rm = TRUE),
+    padre = 100 * weighted.mean(k$imc_padre[i] >= 30, w[i], na.rm = TRUE)) })
+est <- h(d, d$peso); R <- pesos_replicados(d, B = 400); rep <- apply(R, 2, function(w) c(h(d, w)))
+pad <- data.table(expand.grid(quien = c("Madre", "Padre"), educ = colnames(est)), pct = c(est),
+                  li = apply(rep, 1, quantile, .025), ls = apply(rep, 1, quantile, .975))
+fwrite(pad, "../outputs/t16_padres.csv"); knitr::kable(pad, digits = 1)
+```

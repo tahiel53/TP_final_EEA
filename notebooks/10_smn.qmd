@@ -1,0 +1,76 @@
+---
+title: "10 · Control con las estaciones del SMN"
+format: {html: {embed-resources: true}}
+execute: {warning: false, message: false}
+---
+
+Normales climatológicas 1981-2010 del Servicio Meteorológico Nacional (CC BY 2.5 AR), leídas de
+`ssl.smn.gob.ar/dpd/observaciones/estadisticas.txt` y de su listado de estaciones. Sirven para dos cosas: ver si NASA POWER
+coincide con lo medido y repetir las asociaciones asignando a cada departamento la estación más cercana.
+Los períodos no son iguales (SMN 1981-2010, NASA POWER 2001-2020).
+
+```{r}
+source("../R/curado_completo.R")
+suppressMessages({library(lme4); library(splines); library(ggplot2); library(jsonlite)})
+s <- fread("../data/raw/clima/smn_normales_1981_2010.csv", encoding = "UTF-8")
+f <- "../data/raw/clima/nasa_power_en_estaciones.csv"
+if (!file.exists(f)) {
+  una <- function(i) {
+    u <- sprintf("https://power.larc.nasa.gov/api/temporal/climatology/point?parameters=T2M,RH2M,PRECTOTCORR,WS2M&community=AG&longitude=%.2f&latitude=%.2f&format=JSON", s$lon[i], s$lat[i])
+    p <- fromJSON(u)$properties$parameter
+    data.table(estacion = s$estacion[i], temperatura = p$T2M$ANN, humedad = p$RH2M$ANN, lluvia = p$PRECTOTCORR$ANN * 365, viento_kmh = p$WS2M$ANN * 3.6)
+  }
+  fwrite(rbindlist(lapply(seq_len(nrow(s)), una)), f)
+}
+p <- fread(f, encoding = "UTF-8")
+V <- c("temperatura", "humedad", "lluvia", "viento_kmh")
+m <- merge(s, p, by = "estacion", suffixes = c("_smn", "_nasa"))
+acuerdo <- rbindlist(lapply(V, function(v) { a <- m[[paste0(v, "_smn")]]; b <- m[[paste0(v, "_nasa")]]; ok <- !is.na(a) & !is.na(b)
+  data.table(variable = v, estaciones = sum(ok), correlacion = cor(a[ok], b[ok]), sesgo = mean(b[ok] - a[ok]), error_abs = mean(abs(b[ok] - a[ok]))) }))
+fwrite(acuerdo, "../outputs/t10_acuerdo.csv"); knitr::kable(acuerdo, digits = 2, caption = "Sesgo: NASA POWER menos SMN")
+```
+
+```{r}
+#| fig-width: 11
+#| fig-height: 3.6
+largo <- rbindlist(lapply(V, function(v) data.table(variable = v, smn = m[[paste0(v, "_smn")]], nasa = m[[paste0(v, "_nasa")]])))[!is.na(smn)]
+g <- ggplot(largo, aes(smn, nasa)) + geom_abline(linetype = 2) + geom_point(alpha = .7) + facet_wrap(~variable, scales = "free", nrow = 1) +
+  labs(x = "Estación del SMN", y = "NASA POWER en el mismo punto") + tema
+ggsave("../outputs/f10_acuerdo.png", g, width = 11, height = 3.6, dpi = 150); g
+```
+
+## La estación más cercana a cada departamento
+
+```{r}
+dp <- fread("../data/raw/clima/departamentos.csv", colClasses = list(character = "dpto"))
+km <- function(la1, lo1, la2, lo2) { r <- pi / 180
+  12742 * asin(sqrt(sin((la2 - la1) * r / 2)^2 + cos(la1 * r) * cos(la2 * r) * sin((lo2 - lo1) * r / 2)^2)) }
+cerca <- rbindlist(lapply(seq_len(nrow(dp)), function(i) {
+  dist <- km(dp$lat[i], dp$lon[i], s$lat, s$lon)
+  fila <- data.table(dpto = dp$dpto[i], km = min(dist))
+  for (v in V) { ok <- which(!is.na(s[[v]])); fila[[v]] <- s[[v]][ok[which.min(dist[ok])]] }
+  fila }))
+knitr::kable(t(round(quantile(cerca$km, c(0, .25, .5, .75, .9, 1)))), caption = "Distancia (km) del centro del departamento a la estación")
+```
+
+## ¿Cambian las asociaciones?
+
+Mismos modelos que en el cuaderno 09, con el clima de la estación. Segunda versión: solo departamentos a 50 km o menos.
+
+```{r}
+d <- curada; upm <- as.numeric(crudo$UPM[match(d$id, crudo$id)])
+d$dpto <- ifelse(upm >= 1e7, substr(sprintf("%09.0f", upm), 1, 5), NA)
+k <- merge(d[!is.na(d$dpto), ], cerca, by = "dpto")
+u <- unique(k[, c("dpto", V), with = FALSE])
+for (v in V) k[, (paste0(v, "_z")) := (get(v) - mean(u[[v]])) / sd(u[[v]])]
+ajusta <- function(datos, v, etiqueta) {
+  a <- glmer(as.formula(sprintf("exceso ~ sexo * ns(edad, 3) + region + factor(IngHog_UC_QUINT_imp) + %s_z + (1 | dpto)", v)), datos, family = binomial, nAGQ = 0)
+  co <- summary(a)$coefficients[paste0(v, "_z"), 1:2]
+  data.table(muestra = etiqueta, variable = v, chicos = nrow(datos), razon_odds = exp(co[1]), li = exp(co[1] - 1.96 * co[2]),
+             ls = exp(co[1] + 1.96 * co[2]), p = 2 * pnorm(-abs(co[1] / co[2])))
+}
+r <- rbind(rbindlist(lapply(V, function(v) ajusta(k, v, "todos"))), rbindlist(lapply(V, function(v) ajusta(k[k$km <= 50], v, "a 50 km o menos"))),
+           rbindlist(lapply(V, function(v) ajusta(k[k$region != "Patagonia"], v, "sin Patagonia"))))
+r[, p_holm := p.adjust(p, "holm"), by = muestra]
+fwrite(r, "../outputs/t10_asociaciones.csv"); knitr::kable(r, digits = 3)
+```

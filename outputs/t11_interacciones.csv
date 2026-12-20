@@ -1,0 +1,13 @@
+modifica,clima,n,p,p_holm
+grupo de edad,temperatura,4832,0.128343294620793,1
+grupo de edad,estac_temperatura,4832,0.299116860372932,1
+grupo de edad,lluvia,4832,0.390311570637262,1
+grupo de edad,estac_lluvia,4832,0.754232266988437,1
+horas sedentarias,temperatura,4765,0.480409449818446,1
+horas sedentarias,estac_temperatura,4765,0.179717972518549,1
+horas sedentarias,lluvia,4765,0.871129613119434,1
+horas sedentarias,estac_lluvia,4765,0.796293857594047,1
+actividad en tiempo libre,temperatura,1860,0.641007871181469,1
+actividad en tiempo libre,estac_temperatura,1860,0.0252207742355514,0.302649290826616
+actividad en tiempo libre,lluvia,1860,0.336160276715007,1
+actividad en tiempo libre,estac_lluvia,1860,0.394945326573449,1

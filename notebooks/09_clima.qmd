@@ -1,0 +1,118 @@
+---
+title: "09 · Clima del departamento y exceso de peso"
+format: {html: {embed-resources: true}}
+execute: {warning: false, message: false}
+---
+
+Climatología 2001-2020 de NASA POWER en el centroide de cada departamento (`R/bajar_clima.R`), cruzada con los chicos
+de ENNyS 2 cuyo código de conglomerado permite ubicar el departamento.
+
+**Es un análisis ecológico:** la exposición es la misma para todos los chicos de un departamento, así que la información
+sobre el clima viene de unas 90 unidades y no de miles de chicos. El departamento entra como efecto aleatorio.
+
+```{r}
+source("../R/curado_completo.R"); source("../R/modelado.R")
+suppressMessages({library(lme4); library(splines); library(ggplot2); library(mgcv)})
+d <- curada; upm <- as.numeric(crudo$UPM[match(d$id, crudo$id)])
+d$dpto <- ifelse(upm >= 1e7, substr(sprintf("%09.0f", upm), 1, 5), NA)
+d$fecha <- as.Date(crudo$fecha_entr[match(d$id, crudo$id)], "%m/%d/%Y")
+cl <- fread("../data/raw/clima/nasa_power_climatologia.csv", colClasses = list(character = "dpto"))
+M <- c("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
+anual <- dcast(cl[mes == "ANN"], dpto + altura ~ variable, value.var = "valor")
+ext <- cl[variable == "T2M" & mes %in% M, .(mes_frio = min(valor), mes_calido = max(valor)), dpto]
+clima <- merge(anual, ext, by = "dpto")[, .(dpto, temperatura = T2M, amplitud = mes_calido - mes_frio, lluvia = PRECTOTCORR * 365,
+                                            humedad = RH2M, radiacion = ALLSKY_SFC_SW_DWN, viento = WS2M, altura)]
+# temperatura normal del mes en que se hizo la entrevista
+tm <- cl[variable == "T2M" & mes %in% M, .(dpto, m = match(mes, M), temp_mes = valor)]
+d <- merge(d[, m := as.integer(format(fecha, "%m"))], clima, by = "dpto", all.x = TRUE)
+d <- merge(d, tm, by = c("dpto", "m"), all.x = TRUE)
+k <- d[!is.na(temperatura)]
+CL <- c("temperatura", "amplitud", "lluvia", "humedad", "radiacion", "viento", "altura")
+u <- unique(k[, c("dpto", CL), with = FALSE])
+cat("Chicos:", nrow(k), " departamentos:", nrow(u), "\n")
+knitr::kable(round(cor(u[, ..CL]), 2), caption = "Correlación entre variables climáticas, por departamento")
+```
+
+## Asociación, una variable por vez
+
+Razón de odds por un desvío estándar (entre departamentos). Dos ajustes: con sexo y edad, y agregando región e ingreso.
+La región absorbe buena parte del clima: lo que queda es la diferencia **dentro** de cada región.
+
+```{r}
+k[, w := peso / mean(peso)]
+for (v in CL) k[, (paste0(v, "_z")) := (get(v) - mean(u[[v]])) / sd(u[[v]])]
+estima <- function(y, v, ajuste, datos = k) {
+  extra <- if (ajuste == "sexo y edad") "" else "+ region + factor(IngHog_UC_QUINT_imp)"
+  fo <- as.formula(sprintf("%s ~ sexo * ns(edad, 3) %s + %s_z + (1 | dpto)", y, extra, v))
+  bin <- y == "exceso"
+  a <- if (bin) glmer(fo, datos, family = binomial, nAGQ = 0) else lmer(fo, datos)
+  co <- summary(a)$coefficients[paste0(v, "_z"), 1:2]
+  data.table(resultado = y, variable = v, ajuste = ajuste, est = co[1], ee = co[2], p = 2 * pnorm(-abs(co[1] / co[2])))
+}
+r <- rbindlist(lapply(c("sexo y edad", "además región e ingreso"), function(a) rbindlist(lapply(CL, function(v) estima("exceso", v, a)))))
+r[, p_holm := p.adjust(p, "holm"), by = ajuste]
+r[, `:=`(razon_odds = exp(est), li = exp(est - 1.96 * ee), ls = exp(est + 1.96 * ee))]
+fwrite(r, "../outputs/t09_asociaciones.csv"); knitr::kable(r[, .(ajuste, variable, razon_odds, li, ls, p, p_holm)], digits = 3)
+```
+
+```{r}
+#| fig-width: 8.5
+#| fig-height: 4.5
+g <- ggplot(r, aes(razon_odds, variable, colour = ajuste)) + geom_vline(xintercept = 1, linetype = 2) +
+  geom_pointrange(aes(xmin = li, xmax = ls), position = position_dodge(width = .5)) + scale_x_log10() +
+  labs(x = "Razón de odds de exceso de peso por un desvío del clima", y = NULL, colour = "Ajustado por") + tema
+ggsave("../outputs/f09_or.png", g, width = 8.5, height = 4.5, dpi = 150); g
+```
+
+## ¿El clima se asocia con la conducta?
+
+Un camino posible es clima, actividad al aire libre y pantallas, peso. Acá el resultado son horas sedentarias y sueño
+(lineal mixto; el coeficiente es en horas por desvío).
+
+```{r}
+conducta <- rbindlist(lapply(c("horas_sedentarias", "horas_sueno"), function(y) rbindlist(lapply(c(CL, "temp_mes"), function(v) {
+  if (v == "temp_mes") k[, temp_mes_z := (temp_mes - mean(temp_mes)) / sd(temp_mes)]
+  estima(y, v, "además región e ingreso") }))))
+conducta[, p_holm := p.adjust(p, "holm"), by = resultado]
+fwrite(conducta, "../outputs/t09_conducta.csv"); knitr::kable(conducta[, .(resultado, variable, horas = est, li = est - 1.96 * ee, ls = est + 1.96 * ee, p_holm)], digits = 3)
+```
+
+## Control: temperatura del mes y sueño
+
+La temperatura del mes de la entrevista cambia junto con el calendario escolar.
+
+```{r}
+AJ <- c("región e ingreso" = "", "además vacaciones" = "+ vacaciones", "además mes" = "+ vacaciones + factor(m)")
+sueno <- rbindlist(lapply(names(AJ), function(n) {
+  a <- lmer(as.formula(paste("horas_sueno ~ sexo*ns(edad,3) + region + factor(IngHog_UC_QUINT_imp) + temp_mes_z", AJ[[n]], "+ (1|dpto)")), k)
+  co <- summary(a)$coefficients["temp_mes_z", 1:2]; data.table(ajuste = n, horas = co[1], ee = co[2]) }))
+fwrite(sueno, "../outputs/t09_sueno.csv"); knitr::kable(sueno, digits = 3)
+```
+
+## Forma de la relación y mapa descriptivo
+
+```{r}
+#| fig-width: 11
+#| fig-height: 3.8
+dp <- k[, .(exceso = 100 * weighted.mean(exceso, peso), n = .N), by = c("dpto", CL, "region")]
+largo <- melt(dp, measure.vars = c("temperatura", "lluvia", "amplitud", "radiacion"))
+g <- ggplot(largo, aes(value, exceso)) + geom_point(aes(size = n, colour = region), alpha = .7) +
+  geom_smooth(aes(weight = n), method = "gam", formula = y ~ s(x, k = 4), colour = "black") + facet_wrap(~variable, scales = "free_x", nrow = 1) +
+  labs(x = NULL, y = "Exceso de peso en el departamento (%)", colour = NULL, size = "Chicos") + tema
+ggsave("../outputs/f09_dispersion.png", g, width = 11, height = 3.8, dpi = 150); g
+```
+
+## ¿Mejora la predicción?
+
+Mismos pliegues por conglomerado, en los chicos ubicados: cuestionario completo con y sin clima.
+
+```{r}
+TODAS <- unlist(FAMILIAS, use.names = FALSE); k[, w := peso / mean(peso)]
+x0 <- as.data.frame(k)[, TODAS]; x1 <- as.data.frame(k)[, c(TODAS, CL, "temp_mes")]
+f <- pliegues(k, 10)
+o0 <- cruzar(x0, k$exceso, k$w, f); o1 <- cruzar(x1, k$exceso, k$w, f)
+rw <- pesos_replicados(k, B = 300)
+t3 <- rbindlist(lapply(colnames(o0), function(mo) { dif <- apply(rw, 2, function(w) auc_pond(k$exceso, o1[, mo], w) - auc_pond(k$exceso, o0[, mo], w))
+  data.table(modelo = mo, auc_sin = auc_pond(k$exceso, o0[, mo], k$peso), auc_con = auc_pond(k$exceso, o1[, mo], k$peso), li = quantile(dif, .025), ls = quantile(dif, .975)) }))
+fwrite(t3, "../outputs/t09_prediccion.csv"); knitr::kable(t3, digits = 3, caption = "li y ls: intervalo de la diferencia")
+```

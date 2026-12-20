@@ -1,0 +1,204 @@
+---
+title: "15 · Base unificada ENNyS 2 + EMSE 2018: qué se puede unir y qué no"
+format: {html: {embed-resources: true, toc: true}}
+execute: {warning: false, message: false}
+---
+
+## 0. Para qué se unen y qué se pregunta
+
+El plan doctoral propone combinar encuestas. Antes de mezclarlas hay que saber si **miden lo mismo**. Esta base responde
+cuatro preguntas, en este orden, y cada una se contesta con una medida y su intervalo:
+
+1. ¿Las preguntas de las dos encuestas dan niveles comparables, una vez igualadas edad y sexo? (sección 2)
+2. ¿Cada hábito se asocia con el exceso de peso de la misma forma? ¿Hay evidencia de que difiere? (sección 3)
+3. Si difiere, ¿lo explica que EMSE use peso y talla **declarados**? (sección 4)
+4. ¿Cuánto aporta cada bloque en 13 a 17 años, y cómo se compara con ENNyS 2 sola? (sección 5)
+
+**Qué cubre cada fuente.** ENNyS 2 es una encuesta de hogares (2 a 17 años, peso y talla medidos, con peso y talla de los
+padres, ingreso y región). EMSE 2018 es una encuesta escolar autoadministrada del Ministerio de Salud (estudiantes de 1.º a
+5.º año del secundario; en este trabajo se usan los de 13 a 17 años con peso y talla informados), sin información de los
+padres, del ingreso ni de la región (el archivo público solo dice "AG"). Por eso **el bloque familiar y el territorio no
+pueden probarse en la base unificada** y el análisis de la hipótesis por edad sigue siendo solo de ENNyS 2.
+
+```{r}
+source("../R/curado_completo.R"); source("../R/modelado.R"); source("../R/unificada.R")
+u <- unificar(curada)
+HARM <- HARMONIZADAS
+V <- unlist(HARM)
+A <- u[edad >= 13]
+A[, emse := as.numeric(fuente == "EMSE 2018")]
+NOM <- c(padres_secundario = "Padres con secundario completo", fruta_diaria = "Fruta todos los días", verdura_diaria = "Verdura todos los días",
+         gaseosa_diaria = "Bebida azucarada todos los días", snacks_semanal = "Snacks o salados en la semana", sedentario_3h = "3 h o más sentado por día",
+         exceso = "Exceso de peso")
+B <- 300
+knitr::kable(u[, .(chicos = .N, `con exceso (%)` = round(100 * weighted.mean(exceso, peso), 1)), by = .(fuente, grupo)][order(fuente, grupo)],
+             caption = "Qué entra en la base (porcentaje ponderado, sin igualar edad ni sexo)")
+```
+
+## 1. Cómo se armonizó cada variable
+
+Cada fila es una decisión que se puede discutir. La columna final es una valoración propia de cuánto se parecen las dos
+preguntas; no se probó con un criterio externo, y por eso la sección 2 mide las diferencias en lugar de suponer que no hay.
+
+```{r}
+arm <- data.table(
+  variable = c("Exceso de peso", "Fruta todos los días", "Verdura todos los días", "Bebida azucarada todos los días",
+               "Snacks o salados en la semana", "3 h o más sentado por día", "Padres con secundario completo"),
+  `ENNyS 2 (tal como queda en el curado)` = c("IMC para la edad con z > 1 (OMS 2007); peso y talla medidos", "frecuencia semanal de fruta, 7 o más",
+    "frecuencia semanal de verdura, 7 o más", "frecuencia semanal de bebidas azucaradas, 7 o más", "frecuencia semanal de copetín, 1 o más",
+    "horas sedentarias totales por día, 3 o más (alternativa: sin juego)", "nivel educativo del hogar: secundario completo o más"),
+  `EMSE 2018 (pregunta)` = c("IMC para la edad con z > 1 (indicador del archivo); peso y talla declarados", "comió fruta 1 vez al día o más (últimos 7 días)",
+    "comió verduras 1 vez al día o más (últimos 7 días)", "tomó gaseosa 1 vez al día o más (últimos 7 días)", "comió salados o snacks 1 a 3 veces o más (últimos 7 días)",
+    "tiempo sentado en un día típico, 3 a 4 horas o más (una pregunta)", "el mayor nivel entre padre y madre, declarado por el estudiante"),
+  `Qué puede diferir` = c("el peso declarado suele subestimarse (sección 4)", "lista de alimentos y modo de preguntar", "lista de alimentos y modo de preguntar",
+    "una bebida vs. varias del cuestionario de frecuencia", "los dos listados de alimentos no son iguales", "ENNyS 2 suma varias fuentes de tiempo sentado; EMSE pregunta una sola vez",
+    "quién responde: el hogar vs. el estudiante"),
+  `Parecido de las preguntas (valoración propia)` = c("medio", "medio", "medio", "medio", "bajo", "bajo", "medio"))
+fwrite(arm, "../outputs/t15_armonizacion.csv"); knitr::kable(arm)
+```
+
+## 2. ¿Dan niveles comparables? Prevalencias con la misma edad y el mismo sexo
+
+Si las dos encuestas preguntaran lo mismo a poblaciones parecidas, tras igualar la composición por edad y sexo los
+porcentajes serían cercanos. Se estandarizan por el método directo usando como patrón la estructura de edad y sexo de EMSE
+(la encuesta más grande). Los intervalos son bootstrap de Rao-Wu, 300 réplicas, que respeta estratos y conglomerados.
+
+```{r}
+P <- A[emse == 1, .(w = sum(peso)), by = .(edad, sexo_fem)]; P <- setNames(P$w / sum(P$w), P[, paste(edad, sexo_fem)])
+estandariza <- function(y, w, ce) { ok <- !is.na(y); m <- tapply((w * y)[ok], ce[ok], sum) / tapply(w[ok], ce[ok], sum); p <- P[names(m)]; sum(p * m) / sum(p) }
+VAR2 <- c(V, "exceso")
+rep_w <- list(); prev <- list()
+for (fu in c("ENNyS 2", "EMSE 2018")) {
+  k <- A[fuente == fu]; ce <- paste(k$edad, k$sexo_fem); W <- pesos_replicados(k, B = B); rep_w[[fu]] <- W
+  prev[[fu]] <- lapply(VAR2, function(v) list(est = estandariza(k[[v]], k$peso, ce), rep = apply(W, 2, function(w) estandariza(k[[v]], w, ce)))); names(prev[[fu]]) <- VAR2 }
+pv <- rbindlist(lapply(names(prev), function(fu) rbindlist(lapply(VAR2, function(v) data.table(fuente = fu, variable = v, pct = 100 * prev[[fu]][[v]]$est,
+        li = 100 * quantile(prev[[fu]][[v]]$rep, .025), ls = 100 * quantile(prev[[fu]][[v]]$rep, .975))))))
+dp <- rbindlist(lapply(VAR2, function(v) { r <- 100 * (prev[["EMSE 2018"]][[v]]$rep - prev[["ENNyS 2"]][[v]]$rep); e <- 100 * (prev[["EMSE 2018"]][[v]]$est - prev[["ENNyS 2"]][[v]]$est)
+  data.table(variable = v, diferencia_pp = e, li = quantile(r, .025), ls = quantile(r, .975)) }))
+fwrite(pv, "../outputs/t15_prevalencias.csv"); fwrite(dp, "../outputs/t15_prevalencias_dif.csv")
+knitr::kable(dcast(pv, variable ~ fuente, value.var = "pct")[dp, on = "variable"], digits = 1, caption = "Porcentaje estandarizado por edad y sexo; diferencia EMSE menos ENNyS 2, en puntos porcentuales")
+```
+
+```{r}
+rz <- prev[["EMSE 2018"]]$exceso$rep / prev[["ENNyS 2"]]$exceso$rep; rz0 <- prev[["EMSE 2018"]]$exceso$est / prev[["ENNyS 2"]]$exceso$est
+cat(sprintf("Cociente de prevalencias de exceso de peso, EMSE / ENNyS 2: %.2f (IC 95%% %.2f a %.2f).\n", rz0, quantile(rz, .025), quantile(rz, .975)))
+```
+
+**Referencia externa.** El meta-análisis de He, Cai y Fan (2018, 37 estudios, 59.735 participantes) encontró que la
+prevalencia de exceso de peso calculada con peso y talla declarados es **0,823 veces** (IC 95% 0,775 a 0,875) la calculada con
+medidas. El cociente observado entre EMSE y ENNyS 2 es del mismo orden, lo que es coherente con que la mayor parte de la
+diferencia en el exceso de peso se deba a la declaración y no a una población distinta. No es una prueba: las dos encuestas
+difieren además en el modo de aplicación y en la población (hogares vs. escuelas).
+
+## 3. ¿Cada hábito se asocia igual en las dos encuestas?
+
+Razón de chances ajustada por sexo y edad, con los otros hábitos en el mismo modelo (regresión logística con pesos). Para
+**contrastar** las encuestas se calcula el cociente de razones de chances (EMSE sobre ENNyS 2), su intervalo y un p por
+bootstrap (las encuestas son independientes), con corrección de Holm sobre los seis hábitos. Se repite con dos
+variantes de control: (b) otra definición de sedentarismo en ENNyS 2 (sin juego), y (c) conservar a quienes no informan la
+educación de los padres, con una categoría "sin dato", en lugar de excluirlos.
+
+```{r}
+fit_or <- function(k, w, variante) {
+  k <- copy(k)
+  if (variante == "b") k[, sedentario_3h := sedentario_3h_alt]
+  vv <- V; if (variante == "c") { k[, padres_sd := as.numeric(is.na(padres_secundario))]; k[is.na(padres_secundario), padres_secundario := 0]; vv <- c(V, "padres_sd") }
+  m <- glm(reformulate(c("sexo_fem", "edad", vv), "exceso"), data = k, family = quasibinomial, weights = w); coef(m)[V] }
+VARIANTES <- c(a = "principal", b = "sedentarismo sin juego en ENNyS 2", c = "con categoría 'sin dato' en educación")
+orr <- list(); resumen <- list()
+for (vr in names(VARIANTES)) for (fu in c("ENNyS 2", "EMSE 2018")) {
+  k <- A[fuente == fu]; if (vr != "c") k <- k[complete.cases(k[, ..V])] else k <- k[complete.cases(k[, setdiff(V, "padres_secundario"), with = FALSE])]
+  W <- pesos_replicados(k, B = B)
+  est <- fit_or(k, k$peso, vr); R <- apply(W, 2, function(w) fit_or(k, w, vr))
+  orr[[paste(vr, fu)]] <- list(est = est, rep = R, n = nrow(k)) }
+OR <- rbindlist(lapply(names(VARIANTES), function(vr) rbindlist(lapply(c("ENNyS 2", "EMSE 2018"), function(fu) { o <- orr[[paste(vr, fu)]]
+  data.table(variante = VARIANTES[[vr]], fuente = fu, variable = V, or = exp(o$est), li = exp(apply(o$rep, 1, quantile, .025)), ls = exp(apply(o$rep, 1, quantile, .975)), n = o$n) }))))
+HET <- rbindlist(lapply(names(VARIANTES), function(vr) { a <- orr[[paste(vr, "ENNyS 2")]]; b <- orr[[paste(vr, "EMSE 2018")]]
+  dif <- b$est - a$est; rd <- b$rep - a$rep; se <- apply(rd, 1, sd); z <- dif / se; Q <- z^2
+  h <- data.table(variante = VARIANTES[[vr]], variable = V, cociente_or = exp(dif), p = 2 * pnorm(-abs(z)), I2 = pmax(0, (Q - 1) / Q))
+  h[, li := exp(dif - 1.96 * se)][, ls := exp(dif + 1.96 * se)][, p_holm := p.adjust(p, "holm")]; h }))
+fwrite(OR, "../outputs/t15_or.csv"); fwrite(HET, "../outputs/t15_heterogeneidad.csv")
+knitr::kable(HET[variante == "principal"], digits = 3, caption = "Cociente de razones de chances EMSE / ENNyS 2 (1 = igual). I² con dos estudios es solo descriptivo.")
+knitr::kable(HET[variante != "principal", .(variante, variable, cociente_or, li, ls, p_holm)], digits = 3, caption = "Variantes de control")
+```
+
+## 4. ¿Lo explica el peso declarado? Análisis de sensibilidad
+
+Si el peso declarado clasifica mal el exceso de peso **sin depender del hábito**, la asociación observada en EMSE se
+acerca a 1 respecto de la verdadera. Para ver cuánto, se corrige la clasificación del resultado con sensibilidad (Se) y
+especificidad (Ep) supuestas, sobre las razones de chances **brutas** (sin ajustar) de EMSE, y se las compara con las de
+ENNyS 2. No se toma una sensibilidad de la literatura como dato; se **calibra**: dada una especificidad, se busca la sensibilidad que
+reproduce el exceso de peso de EMSE a partir del de ENNyS 2 (supuesto fuerte: que la prevalencia verdadera es la misma
+tras igualar edad y sexo).
+
+```{r}
+obs <- prev[["EMSE 2018"]]$exceso$est; ver <- prev[["ENNyS 2"]]$exceso$est
+cal <- data.table(especificidad = c(.95, .97, .99)); cal[, sensibilidad := (obs - (1 - especificidad) * (1 - ver)) / ver]
+fwrite(cal, "../outputs/t15_calibracion.csv"); knitr::kable(cal, digits = 3, caption = "Sensibilidad necesaria para pasar de ENNyS 2 a EMSE")
+bruta <- function(k, v, w) { ok <- !is.na(k[[v]]); x <- k[[v]][ok]; y <- k$exceso[ok]; ww <- w[ok]; c(p1 = sum(ww * y * (x == 1)) / sum(ww * (x == 1)), p0 = sum(ww * y * (x == 0)) / sum(ww * (x == 0))) }
+corrige <- function(p, se, sp) { t <- pmin(pmax((p - (1 - sp)) / (se + sp - 1), 1e-4), 1 - 1e-4); (t[["p1"]] / (1 - t[["p1"]])) / (t[["p0"]] / (1 - t[["p0"]])) }
+kE <- A[fuente == "EMSE 2018"]; kN <- A[fuente == "ENNyS 2"]
+rejilla <- CJ(variable = V, sens = seq(.6, 1, by = .02), sp = c(.95, .97, .99))
+sb <- rbindlist(lapply(V, function(v) { pe <- bruta(kE, v, kE$peso); pn <- bruta(kN, v, kN$peso)
+  rn <- apply(rep_w[["ENNyS 2"]], 2, function(w) { p <- bruta(kN, v, w); (p[["p1"]] / (1 - p[["p1"]])) / (p[["p0"]] / (1 - p[["p0"]])) })
+  rejilla[variable == v][, `:=`(or_emse_corregida = mapply(function(s, e) corrige(pe, s, e), sens, sp),
+    or_emse_observada = (pe[["p1"]] / (1 - pe[["p1"]])) / (pe[["p0"]] / (1 - pe[["p0"]])),
+    or_ennys = (pn[["p1"]] / (1 - pn[["p1"]])) / (pn[["p0"]] / (1 - pn[["p0"]])), ennys_li = quantile(rn, .025), ennys_ls = quantile(rn, .975))] }))
+fwrite(sb, "../outputs/t15_sesgo.csv")
+knitr::kable(sb[sp == .97 & abs(sens - .8) < 1e-9, .(variable, `OR bruta EMSE` = or_emse_observada, `corregida (Se 0,80; Ep 0,97)` = or_emse_corregida, `OR bruta ENNyS 2` = or_ennys)], digits = 2)
+```
+
+Lectura: si la corrección acerca mucho las razones de EMSE a las de ENNyS 2, el peso declarado alcanza para explicar la
+diferencia; si las deja casi donde están, la diferencia viene de **cómo se mide el hábito** o de la población.
+
+## 5. Aporte de cada bloque en 13 a 17 años
+
+Misma medida que en el cuaderno 13: valor de Shapley sobre la devianza explicada fuera de muestra (10 pliegues por
+conglomerado, promedio de elastic net y boosting), con dos bloques: **socioeconómico** (educación de los padres) y
+**conductual** (fruta, verdura, bebida azucarada, snacks y sedentarismo). Todos los modelos llevan sexo y edad (y la fuente
+en el modelo conjunto). Se usan todas las filas; los faltantes los maneja cada modelo.
+
+```{r}
+BASE <- c("sexo_fem", "edad")
+S2 <- list(base = character(0), soc = HARM$socioeconómico, cond = HARM$conductual, ambos = unlist(HARM))
+oof2 <- function(k, extra = NULL) {
+  k <- copy(k); k[, w := peso / mean(peso)]; f <- pliegues(k, 10)
+  Pm <- sapply(S2, function(s) cruzar(as.data.frame(k)[, c(BASE, extra, s), drop = FALSE], k$exceso, k$w, f)[, "promedio"])
+  nula <- sapply(1:10, function(i) weighted.mean(k$exceso[f != i], k$w[f != i]))[f]
+  list(datos = k, P = Pm, nula = nula) }
+medir2 <- function(D, W) { m <- colSums(D * W) / sum(W); v <- 100 * (m[["base"]] - m) / m[["nula"]]
+  c(conductual = .5 * v[["cond"]] + .5 * (v[["ambos"]] - v[["soc"]]), socioeconómico = .5 * v[["soc"]] + .5 * (v[["ambos"]] - v[["cond"]]), total = v[["ambos"]]) }
+corre <- function(k, extra = NULL) {
+  o <- oof2(k, extra); y <- o$datos$exceso; D <- cbind(apply(o$P, 2, function(p) devianza(y, p)), nula = devianza(y, o$nula))
+  list(est = medir2(D, o$datos$peso), rep = apply(pesos_replicados(o$datos, B = B), 2, function(w) medir2(D, w)), n = nrow(k)) }
+res <- list("ENNyS 2" = corre(A[fuente == "ENNyS 2"]), "EMSE 2018" = corre(A[fuente == "EMSE 2018"]), "Unidas" = corre(A, extra = "emse"))
+bl <- rbindlist(lapply(names(res), function(nm) data.table(base = nm, n = res[[nm]]$n, medida = names(res[[nm]]$est), valor = res[[nm]]$est,
+      li = apply(res[[nm]]$rep, 1, quantile, .025), ls = apply(res[[nm]]$rep, 1, quantile, .975))))
+dd <- res[["EMSE 2018"]]$rep - res[["ENNyS 2"]]$rep; de <- res[["EMSE 2018"]]$est - res[["ENNyS 2"]]$est
+bd <- data.table(medida = names(de), diferencia = de, li = apply(dd, 1, quantile, .025), ls = apply(dd, 1, quantile, .975))
+fwrite(bl, "../outputs/t15_bloques.csv"); fwrite(bd, "../outputs/t15_bloques_dif.csv")
+knitr::kable(bl, digits = 2, caption = "Puntos de devianza explicada, 13 a 17 años"); knitr::kable(bd, digits = 2, caption = "EMSE menos ENNyS 2")
+```
+
+**Para ponerlo en escala.** Con las 70 preguntas del cuestionario de EMSE, el AUC fuera de muestra en 35.713
+adolescentes es de solo 0,61 (cuaderno 07, `t07_techo_emse.csv`); con peso y talla de los padres en ENNyS 2 llegó a 0,71.
+Las seis variables comunes están muy por debajo de ese techo, y el mayor aporte conocido (el peso de los padres) no existe en EMSE.
+
+## 6. Qué se puede afirmar
+
+```{r}
+#| results: asis
+h <- HET[variante == "principal"]; b <- bl[base == "Unidas" & medida == "total"]
+cat(sprintf("* La unificación sirve para comparar niveles y asociaciones de hábitos, no para repetir la hipótesis: faltan los padres, el ingreso y la región.\n"))
+cat(sprintf("* Con edad y sexo igualados, el exceso de peso de EMSE es %.2f veces el de ENNyS 2; la referencia externa para peso declarado es 0,82.\n", rz0))
+cat(sprintf("* Hábitos con diferencia entre encuestas tras Holm (p < 0,05): %s.\n", if (any(h$p_holm < .05)) paste(NOM[h[p_holm < .05, variable]], collapse = "; ") else "ninguno"))
+cat(sprintf("* Aporte total de las seis variables con las encuestas unidas: %.2f puntos de devianza (IC %.2f a %.2f).\n", b$valor, b$li, b$ls))
+```
+
+## Referencias
+
+* He J, Cai Z, Fan X. How accurate is the prevalence of overweight and obesity in children and adolescents derived from self-reported data? A meta-analysis. *Public Health Nutrition* 2018; 21(10): 1865-1873. doi:10.1017/S1368980018000368.
+* de Onis M, et al. Development of a WHO growth reference for school-aged children and adolescents. *Bulletin of the World Health Organization* 2007; 85: 660-667.
+* Rao JNK, Wu CFJ. Resampling inference with complex survey data. *Journal of the American Statistical Association* 1988; 83: 231-241.
+* Holm S. A simple sequentially rejective multiple test procedure. *Scandinavian Journal of Statistics* 1979; 6: 65-70.
+* Ministerio de Salud de la Nación. Encuesta Mundial de Salud Escolar (EMSE) 2018, base de datos abiertos y libro de códigos. Segunda Encuesta Nacional de Nutrición y Salud (ENNyS 2), 2018-2019.

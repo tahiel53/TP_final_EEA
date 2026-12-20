@@ -1,0 +1,341 @@
+---
+title: "06 · ¿Y si miramos toda la encuesta? Más variables y más técnicas"
+format: {html: {embed-resources: true}}
+execute: {warning: false, message: false}
+---
+
+La primera versión usaba unas 25 columnas de las más de 1800 de la base. Acá se suman hábitos, hogar y el
+**índice de masa corporal de la madre y del padre**, y se comparan más técnicas sobre los mismos chicos
+y los mismos pliegues (por conglomerado).
+
+```{r}
+source("../R/funciones.R"); source("../R/ampliado.R")
+suppressMessages({library(glmnet); library(mgcv); library(lightgbm); library(nnet); library(lme4)})
+d <- readRDS("../outputs/base_analitica.rds")
+d <- cbind(d, cargar_ampliado(d$id)[, !"id"])
+d$w <- d$peso / mean(d$peso)
+d[, oms := factor(edad_m >= 60, c(FALSE, TRUE), c("corte z>2", "corte z>1"))]
+saveRDS(d, "../outputs/base_ampliada.rds")
+PREVIOS <- unlist(BLOQUES, use.names = FALSE)
+escalera <- list(
+  "1 Sexo y edad" = c("sexo", "edad", "oms"),
+  "2 + variables originales" = c("sexo", "edad", "oms", PREVIOS),
+  "3 + hábitos y hogar" = c("sexo", "edad", "oms", PREVIOS, NUEVOS_HABITOS, NUEVOS_HOGAR),
+  "4 + IMC de madre y padre" = c("sexo", "edad", "oms", PREVIOS, NUEVOS_HABITOS, NUEVOS_HOGAR, PADRES))
+K <- 10; f <- pliegues(d, K)
+```
+
+## Cómo se ajusta cada modelo
+
+- **Elastic net** (α = 0,5), λ por validación cruzada interna.
+- **Boosting** (LightGBM): árboles chicos; la cantidad de árboles se elige con conglomerados apartados dentro de cada entrenamiento.
+- **GAM**: splines en edad y en las variables continuas, con penalización extra que puede anular un término.
+- **Red neuronal** de una capa (nnet), 4 neuronas, con *weight decay*; promedio de 5 inicios.
+- **PPR** (solo para z): 2 funciones de proyección.
+
+```{r}
+boost <- function(x, y, w, tr, te, objetivo, f_tr, alfa = NULL) {
+  set.seed(1)
+  val <- f_tr %in% sample(unique(f_tr), 2)                    # dos pliegues enteros para frenar
+  p <- list(objective = objetivo, learning_rate = 0.02, num_leaves = 7, min_data_in_leaf = 80,
+            feature_fraction = 0.6, bagging_fraction = 0.8, bagging_freq = 1, lambda_l2 = 5, verbosity = -1,
+            num_threads = 4, seed = 1)
+  if (!is.null(alfa)) p$alpha <- alfa
+  i <- which(tr)
+  dtr <- lgb.Dataset(x[i[!val], ], label = y[i[!val]], weight = w[i[!val]])
+  dva <- lgb.Dataset.create.valid(dtr, x[i[val], ], label = y[i[val]], weight = w[i[val]])
+  m <- lgb.train(p, dtr, nrounds = 3000, valids = list(v = dva), early_stopping_rounds = 100, verbose = -1)
+  list(pred = predict(m, x[te, , drop = FALSE]), modelo = m, n = m$best_iter)
+}
+
+gam_formula <- function(y, vars) {
+  num <- vars[sapply(d[, ..vars], function(v) is.numeric(v) && uniqueN(v) > 8)]
+  as.formula(paste(y, "~", paste(c(sprintf("s(%s, k = 6)", num), setdiff(vars, num)), collapse = " + ")))
+}
+imputada <- function(vars, tr) {   # mediana del entrenamiento; factores con NA como nivel
+  x <- copy(d[, ..vars])
+  for (v in vars) {
+    if (is.numeric(x[[v]]) && anyNA(x[[v]])) set(x, which(is.na(x[[v]])), v, median(x[[v]][tr], na.rm = TRUE))
+    if (is.factor(x[[v]]) && anyNA(x[[v]])) set(x, j = v, value = factor(fifelse(is.na(x[[v]]), "sin dato", as.character(x[[v]]))))
+  }
+  x[, `:=`(exceso = d$exceso, z = d$z, w = d$w)]
+}
+
+cruzar <- function(vars, respuesta) {
+  binaria <- respuesta == "exceso"; y <- d[[respuesta]]
+  Xi <- matriz(d, vars); Xl <- matriz(d, vars, imputar = FALSE)
+  Xn <- scale(Xi[, apply(Xi, 2, sd) > 0])
+  mods <- c("elastic net", "boosting", "GAM", "red neuronal", if (!binaria) "PPR")
+  oof <- matrix(NA_real_, nrow(d), length(mods), dimnames = list(NULL, mods))
+  for (k in 1:K) {
+    tr <- f != k; te <- f == k
+    cv <- cv.glmnet(Xi[tr, ], y[tr], family = if (binaria) "binomial" else "gaussian", weights = d$w[tr],
+                    alpha = 0.5, foldid = as.integer(factor(f[tr])))
+    oof[te, "elastic net"] <- predict(cv, Xi[te, ], s = "lambda.min", type = "response")
+    oof[te, "boosting"] <- boost(Xl, y, d$w, tr, te, if (binaria) "binary" else "regression", f[tr])$pred
+    g <- imputada(c(vars), tr)
+    fit <- bam(gam_formula(respuesta, vars), data = g[tr], weights = w, discrete = TRUE, select = TRUE,
+               family = if (binaria) quasibinomial() else gaussian())
+    oof[te, "GAM"] <- predict(fit, g[te], type = "response")
+    redes <- sapply(1:5, function(s) { set.seed(s)
+      m <- nnet(Xn[tr, ], y[tr], weights = d$w[tr], size = 4, decay = if (binaria) 2 else 5, maxit = 300,
+                linout = !binaria, entropy = binaria, trace = FALSE, MaxNWts = 5000)
+      predict(m, Xn[te, ]) })
+    oof[te, "red neuronal"] <- rowMeans(redes)
+    if (!binaria) {
+      m <- ppr(Xn[tr, ], y[tr], weights = d$w[tr], nterms = 2, max.terms = 4, sm.method = "spline", df = 4)
+      oof[te, "PPR"] <- predict(m, Xn[te, ])
+    }
+  }
+  oof
+}
+oof_b <- lapply(escalera, cruzar, respuesta = "exceso")
+oof_z <- lapply(escalera, cruzar, respuesta = "z")
+saveRDS(list(b = oof_b, z = oof_z), "../outputs/oof_ampliado.rds")
+```
+
+## La escalera de información
+
+Intervalos por réplicas del diseño (reponderando las predicciones fuera de muestra).
+
+```{r}
+rw <- pesos_replicados(d, B = 300)
+perd_nula_b <- devianza(d$exceso, sapply(1:K, function(k) weighted.mean(d$exceso[f != k], d$w[f != k]))[f])
+perd_nula_z <- (d$z - sapply(1:K, function(k) weighted.mean(d$z[f != k], d$w[f != k]))[f])^2
+# R2 fuera de muestra: 1 - pérdida del modelo / pérdida de la media
+r2 <- function(perd, nula, w) 100 * (1 - sum(w * perd) / sum(w * nula))
+resumir <- function(oofs, binaria) rbindlist(lapply(names(oofs), function(e) rbindlist(lapply(colnames(oofs[[e]]), function(m) {
+  p <- oofs[[e]][, m]
+  perd <- if (binaria) devianza(d$exceso, p) else (d$z - p)^2
+  nula <- if (binaria) perd_nula_b else perd_nula_z
+  reps <- apply(rw, 2, function(w) r2(perd, nula, w))
+  data.table(escalon = e, modelo = m, r2 = r2(perd, nula, d$peso), li = quantile(reps, .025), ls = quantile(reps, .975),
+             perdida = weighted.mean(perd, d$peso), auc = if (binaria) auc_pond(d$exceso, p, d$peso) else NA_real_)
+}))))
+res <- rbind(resumir(oof_b, TRUE)[, respuesta := "Exceso de peso (% de deviance explicada)"],
+             resumir(oof_z, FALSE)[, respuesta := "z-score (R² fuera de muestra, %)"])
+fwrite(res, "../outputs/t06_escalera.csv")
+knitr::kable(res[, .(respuesta, escalon, modelo, r2 = round(r2, 2), li = round(li, 2), ls = round(ls, 2), auc = round(auc, 3))])
+```
+
+```{r}
+#| fig-width: 10
+#| fig-height: 5.5
+g <- ggplot(res, aes(escalon, r2, colour = modelo)) +
+  geom_hline(yintercept = 0, colour = "grey60") +
+  geom_pointrange(aes(ymin = li, ymax = ls), position = position_dodge(width = .6)) +
+  facet_wrap(~respuesta) + labs(x = NULL, y = "% explicado fuera de muestra", colour = NULL) +
+  scale_x_discrete(labels = function(x) stringr::str_wrap(x, 14)) + tema
+ggsave("../outputs/f06_escalera.png", g, width = 10, height = 5.5, dpi = 150); g
+```
+
+## ¿Cuánto suma cada escalón?
+
+```{r}
+pasos <- rbindlist(lapply(2:4, function(j) rbindlist(lapply(colnames(oof_b[[1]]), function(m) {
+  dif <- function(w) 100 * sum(w * (devianza(d$exceso, oof_b[[j - 1]][, m]) - devianza(d$exceso, oof_b[[j]][, m]))) / sum(w * perd_nula_b)
+  reps <- apply(rw, 2, dif)
+  data.table(paso = names(escalera)[j], modelo = m, ganancia = dif(d$peso), li = quantile(reps, .025), ls = quantile(reps, .975))
+}))))
+fwrite(pasos, "../outputs/t06_pasos.csv"); knitr::kable(pasos, digits = 2)
+```
+
+## Gradientes: prevalencia según cada determinante
+
+```{r}
+cat_imc <- function(x) cut(x, c(0, 25, 30, Inf), right = FALSE, labels = c("< 25", "25 a 30", "30 o más"))
+g1 <- copy(d)[, `:=`(
+  "IMC de la madre" = cat_imc(imc_madre), "IMC del padre" = cat_imc(imc_padre),
+  "Quintil de ingreso" = factor(quintil, c("Q1", "Q2", "Q3", "Q4", "Q5")), "Educación del adulto" = edu,
+  "Horas de pantalla por día" = cut(horas_pantalla, c(-1, 2, 4, 6, 24), labels = c("hasta 2", "2 a 4", "4 a 6", "más de 6")),
+  "Días con desayuno" = cut(dias_desayuno, c(-1, 3, 6, 7), labels = c("0 a 3", "4 a 6", "7")),
+  "Mira pantallas al comer" = pantalla_comiendo, "Deporte organizado" = deporte)]
+vg <- c("IMC de la madre", "IMC del padre", "Quintil de ingreso", "Educación del adulto", "Horas de pantalla por día",
+        "Días con desayuno", "Mira pantallas al comer", "Deporte organizado")
+prev_por <- function(cols) {
+  est <- function(w) g1[, .(p = 100 * weighted.mean(exceso, w[.I])), keyby = cols]
+  base <- est(d$peso)
+  reps <- sapply(1:200, function(b) est(rw[, b])$p)
+  cbind(base, li = apply(reps, 1, quantile, .025, na.rm = TRUE), ls = apply(reps, 1, quantile, .975, na.rm = TRUE))
+}
+grad <- rbindlist(lapply(vg, function(v) {
+  x <- prev_por(c(v, "grupo")); setnames(x, v, "nivel"); x[!is.na(nivel)][, `:=`(variable = v, nivel = as.character(nivel))]
+}))
+grad[, nivel := factor(nivel, unique(unlist(lapply(vg, function(v) levels(factor(g1[[v]]))))))]
+fwrite(grad, "../outputs/t06_gradientes.csv")
+```
+
+```{r}
+#| fig-width: 11
+#| fig-height: 6.5
+g <- ggplot(grad, aes(nivel, p, colour = grupo, group = grupo)) +
+  geom_line(position = position_dodge(width = .35)) +
+  geom_pointrange(aes(ymin = li, ymax = ls), position = position_dodge(width = .35), size = .3) +
+  facet_wrap(~factor(variable, vg), scales = "free_x", ncol = 4) + scale_colour_discrete(limits = EDADES) +
+  labs(x = NULL, y = "Exceso de peso (%)", colour = "Edad") + tema
+ggsave("../outputs/f06_gradientes.png", g, width = 11, height = 6.5, dpi = 150); g
+```
+
+## Madre y padre juntos
+
+```{r}
+#| fig-width: 8
+#| fig-height: 4.2
+g1[, `:=`(madre = cat_imc(imc_madre), padre = cat_imc(imc_padre))]
+mp <- prev_por(c("madre", "padre"))[!is.na(madre) & !is.na(padre)]
+g <- ggplot(mp, aes(padre, madre, fill = p)) + geom_tile(colour = "white") +
+  geom_text(aes(label = sprintf("%.0f %%", p)), size = 5) +
+  scale_fill_gradient(low = "#fff5eb", high = "#d94801") +
+  labs(x = "IMC del padre", y = "IMC de la madre", fill = "Exceso (%)") + tema
+ggsave("../outputs/f06_padres.png", g, width = 8, height = 4.2, dpi = 150); g
+```
+
+## Territorio y edad
+
+```{r}
+#| fig-width: 8
+#| fig-height: 3.8
+mc <- prev_por(c("region", "grupo"))
+g <- ggplot(mc, aes(factor(region, c("GBA", "Centro", "Cuyo", "NEA", "NOA", "Patagonia")), factor(grupo, rev(EDADES)), fill = p)) +
+  geom_tile(colour = "white") + geom_text(aes(label = sprintf("%.0f %%\n(%.0f-%.0f)", p, li, ls)), size = 3.4) +
+  scale_fill_gradient(low = "#f7fbff", high = "#6baed6") + labs(x = NULL, y = "Edad", fill = "Exceso (%)") + tema
+ggsave("../outputs/f06_mapa.png", g, width = 8, height = 3.8, dpi = 150); g
+```
+
+## La distribución completa por edad, contra la OMS
+
+```{r}
+#| fig-width: 9
+#| fig-height: 4.8
+library(splines)
+nueva <- data.frame(edad = seq(2.1, 17.9, .1))
+curvas <- rbindlist(lapply(c(.1, .25, .5, .75, .9, .97), function(t) {
+  fit <- suppressWarnings(rq(z ~ bs(edad, df = 6), tau = t, data = d, weights = w, method = "fn"))
+  data.table(edad = nueva$edad, z = predict(fit, nueva), tau = t)
+}))
+curvas[, p := factor(paste0("p", tau * 100), paste0("p", c(97, 90, 75, 50, 25, 10)))]
+ref <- data.table(p = levels(curvas$p), z = qnorm(c(.97, .9, .75, .5, .25, .1)))
+ref[, p := factor(p, levels(curvas$p))]
+g <- ggplot(curvas, aes(edad, z, colour = p)) + geom_line(linewidth = 1) +
+  geom_hline(data = ref, aes(yintercept = z, colour = p), linetype = 3) +
+  labs(x = "Edad (años)", y = "z-score de IMC", colour = "Percentil",
+       subtitle = "Línea llena: Argentina. Punteada: el mismo percentil en la referencia OMS") + tema
+ggsave("../outputs/f06_curvas.png", g, width = 9, height = 4.8, dpi = 150); g
+```
+
+## Qué mira el boosting (valores SHAP)
+
+```{r}
+vars <- escalera[[4]]
+Xl <- matriz(d, vars, imputar = FALSE)
+m <- boost(Xl, d$exceso, d$w, rep(TRUE, nrow(d)), 1:nrow(d), "binary", f)$modelo
+S <- predict(m, Xl, type = "contrib")[, seq_len(ncol(Xl))]; colnames(S) <- colnames(Xl)
+top <- names(sort(colSums(abs(S) * d$w), decreasing = TRUE))[1:15]
+sh <- rbindlist(lapply(top, function(v) {
+  x <- Xl[, v]; data.table(variable = v, shap = S[, v], valor = frank(x, na.last = "keep") / sum(!is.na(x)))
+}))
+fwrite(data.table(variable = top, media_abs = sapply(top, function(v) weighted.mean(abs(S[, v]), d$w))), "../outputs/t06_shap.csv")
+```
+
+```{r}
+#| fig-width: 9
+#| fig-height: 6
+set.seed(1)
+g <- ggplot(sh, aes(shap, factor(variable, rev(top)), colour = valor)) +
+  geom_point(position = position_jitter(height = .25, width = 0), size = .5, alpha = .5) +
+  geom_vline(xintercept = 0, colour = "grey40") +
+  scale_colour_gradient(low = "#2b83ba", high = "#d7191c", na.value = "grey70", breaks = c(0, 1), labels = c("bajo", "alto")) +
+  labs(x = "Aporte a la predicción (escala logit)", y = NULL, colour = "Valor") + tema
+ggsave("../outputs/f06_shap.png", g, width = 9, height = 6, dpi = 150); g
+```
+
+## Efectos parciales (GAM)
+
+```{r}
+#| fig-width: 10
+#| fig-height: 3.6
+gg <- imputada(vars, rep(TRUE, nrow(d)))
+fg <- bam(gam_formula("exceso", vars), quasibinomial, data = gg, weights = w, discrete = TRUE, select = TRUE)
+cont <- c(imc_madre = "IMC de la madre", imc_padre = "IMC del padre", horas_pantalla = "Horas de pantalla", horas_sueno = "Horas de sueño")
+par <- rbindlist(lapply(names(cont), function(v) {
+  grilla <- seq(quantile(d[[v]], .02, na.rm = TRUE), quantile(d[[v]], .98, na.rm = TRUE), length.out = 40)
+  rbindlist(lapply(grilla, function(x) {
+    nd <- copy(gg); set(nd, j = v, value = x)
+    data.table(variable = cont[v], x = x, p = 100 * weighted.mean(predict(fg, nd, type = "response"), d$w))
+  }))
+}))
+g <- ggplot(par, aes(x, p)) + geom_line(linewidth = 1, colour = "#d94801") + facet_wrap(~factor(variable, cont), scales = "free_x", nrow = 1) +
+  labs(x = NULL, y = "Exceso de peso predicho (%)") + tema
+ggsave("../outputs/f06_parciales.png", g, width = 10, height = 3.6, dpi = 150); g
+```
+
+## ¿El parecido con los padres cambia con la edad?
+
+```{r}
+x <- copy(d)[!is.na(imc_madre) & !is.na(imc_padre)]
+x[, `:=`(m5 = imc_madre / 5, p5 = imc_padre / 5)]
+rx <- pesos_replicados(x, B = 300)
+fit_w <- function(w) coef(suppressWarnings(glm(exceso ~ grupo * (sexo + edad + m5 + p5), quasibinomial, x, weights = w / mean(w))))
+est <- fit_w(x$peso); reps <- apply(rx, 2, fit_w)
+or <- rbindlist(lapply(c("m5", "p5"), function(v) rbindlist(lapply(EDADES, function(g) {
+  k <- c(v, if (g != EDADES[1]) paste0("grupo", g, ":", v))
+  r <- colSums(reps[k, , drop = FALSE])
+  data.table(quien = c(m5 = "Madre", p5 = "Padre")[v], grupo = g, OR = exp(sum(est[k])),
+             li = exp(quantile(r, .025)), ls = exp(quantile(r, .975)))
+}))))
+k <- grep("^grupo.*:(m5|p5)$", names(est))
+V <- tcrossprod(reps - est) / ncol(reps); ddf <- uniqueN(x$upm) - uniqueN(x$estrato); q <- length(k)
+Fa <- drop(est[k] %*% solve(V[k, k], est[k])) * (ddf - q + 1) / (ddf * q)
+p_int <- pf(Fa, q, ddf - q + 1, lower.tail = FALSE)
+fwrite(or[, p_interaccion := p_int], "../outputs/t06_padres_edad.csv")
+knitr::kable(or, digits = 3, caption = "Razón de odds por cada 5 puntos de IMC del adulto")
+```
+
+## ¿Cuánto pesa el barrio? (modelo mixto)
+
+```{r}
+m0 <- lmer(z ~ grupo + sexo + (1 | upm), data = d, weights = w)
+vc <- as.data.frame(VarCorr(m0))
+icc <- vc$vcov[1] / sum(vc$vcov)
+fwrite(data.table(icc = icc), "../outputs/t06_icc.csv"); icc
+```
+
+## ¿Se achican los intervalos? Conforme con boosting cuantílico
+
+```{r}
+una <- function(s, vars) {
+  X <- matriz(d, vars, imputar = FALSE)
+  set.seed(s); u <- sample(unique(as.character(d$upm))); n <- length(u)
+  parte <- ifelse(as.character(d$upm) %in% u[1:floor(n / 2)], "tr",
+           ifelse(as.character(d$upm) %in% u[(floor(n / 2) + 1):floor(3 * n / 4)], "cal", "te"))
+  tr <- parte == "tr"; fold <- pliegues(d[tr], 10, semilla = s)
+  q <- function(a) boost(X, d$z, d$w, tr, which(!tr), "quantile", fold, alfa = a)$pred
+  lo <- q(.05); hi <- q(.95); pr <- parte[!tr]; z <- d$z[!tr]; w <- d$peso[!tr]
+  ca <- pr == "cal"; te <- pr == "te"
+  E <- pmax(lo[ca] - z[ca], z[ca] - hi[ca]); ne <- sum(w[ca])^2 / sum(w[ca]^2)
+  Q <- cuantil_pond(E, w[ca], min(1, ceiling((ne + 1) * .9) / ne))
+  data.table(i = which(!tr)[te], lo = lo[te] - Q, hi = hi[te] + Q, z = z[te], w = w[te], particion = s)
+}
+ic <- rbindlist(lapply(c("1 Sexo y edad" = 1, "4 + IMC de madre y padre" = 4), function(j)
+  rbindlist(lapply(1:20, una, vars = escalera[[j]]))), idcol = "variables")
+tic <- ic[, .(cobertura = weighted.mean(z >= lo & z <= hi, w), ancho = weighted.mean(hi - lo, w),
+              p10 = quantile(hi - lo, .1), p90 = quantile(hi - lo, .9)), by = .(variables, particion)][
+  , lapply(.SD, mean), by = variables, .SDcols = c("cobertura", "ancho", "p10", "p90")]
+fwrite(tic, "../outputs/t06_intervalos.csv"); knitr::kable(tic, digits = 3)
+```
+
+```{r}
+#| fig-width: 10
+#| fig-height: 4.2
+uno <- ic[particion == 1]
+uno[, orden := frank((lo + hi) / 2, ties.method = "first"), by = variables]
+set.seed(3); uno <- uno[orden %in% sample(max(orden), 250)]
+uno[, orden := frank(orden), by = variables]
+g <- ggplot(uno, aes(orden)) + geom_linerange(aes(ymin = lo, ymax = hi), colour = "#9ecae1") +
+  geom_point(aes(y = z, colour = z >= lo & z <= hi), size = .7) + facet_wrap(~variables) +
+  scale_colour_manual(values = c("FALSE" = "#d7191c", "TRUE" = "grey20"), labels = c("afuera", "adentro")) +
+  labs(x = "250 chicos de test, ordenados por la predicción", y = "z-score", colour = NULL,
+       subtitle = "Intervalos conformes del 90 %: cada barra es un chico, cada punto su valor real") + tema
+ggsave("../outputs/f06_intervalos.png", g, width = 10, height = 4.2, dpi = 150); g
+```
+

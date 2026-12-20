@@ -1,0 +1,430 @@
+---
+title: "Determinantes familiares, conductuales y socioeconómicos del exceso de peso en niños, niñas y adolescentes de Argentina"
+subtitle: "¿Cambia su importancia con la edad? Un enfoque predictivo con ENNyS 2 y EMSE 2018"
+author: "Integrante A · Integrante B · Integrante C"
+institute: "Enfoque Estadístico del Aprendizaje · Maestría en Data Mining, FCEN-UBA · 2026"
+format:
+  revealjs:
+    theme: [default, academico.scss]
+    embed-resources: true
+    slide-number: true
+    footer: "EEA 2026 · Exceso de peso en niños y adolescentes, Argentina"
+    width: 1280
+    height: 720
+    smaller: false
+    slide-level: 2
+    fig-cap-location: bottom
+execute: {echo: false, warning: false, message: false}
+---
+
+```{r}
+suppressMessages({library(data.table); library(knitr)})
+source("../R/funciones.R")
+L <- function(f) fread(file.path("../outputs", f), encoding = "UTF-8")
+inv <- L("inventario_variables.csv"); perf <- L("t06_desempeno.csv"); tam <- L("t06_tamizaje.csv"); ic <- L("t06_intervalos.csv")
+ext <- L("t07_externa.csv"); techo <- L("t07_techo_emse.csv"); gam <- L("t08_desempeno.csv"); terr <- L("t08_territorio.csv"); geo <- L("t08_cobertura_geo.csv")
+clpr <- L("t09_prediccion.csv"); smn <- L("t10_acuerdo.csv")
+zon <- L("t11_zonas_prueba.csv"); cur <- L("t11_curvas.csv"); intx <- L("t11_interacciones.csv"); prcl <- L("t11_prediccion.csv")
+nse <- L("t12_interaccion_nse.csv"); terri <- L("t12_territorial.csv")
+b13 <- L("t13_bloques.csv"); dif13 <- L("t13_diferencias.csv"); ctl <- L("t13_control_tamano.csv")
+cuca <- L("t07_comparabilidad_uca.csv"); desc <- L("t00_descriptivos.csv")
+arm <- L("t15_armonizacion.csv"); het <- L("t15_heterogeneidad.csv"); blu <- L("t15_bloques.csv"); bld <- L("t15_bloques_dif.csv")
+pvd <- L("t15_prevalencias_dif.csv"); cal <- L("t15_calibracion.csv")
+b <- readRDS("../outputs/base_modelo.rds"); d <- b$datos; oof <- readRDS("../outputs/oof_modelo.rds")
+n1 <- function(x) format(round(x, 1), nsmall = 1, decimal.mark = ","); n2 <- function(x) format(round(x, 2), nsmall = 2, decimal.mark = ",")
+mil <- function(x) format(x, big.mark = ".", decimal.mark = ",")
+ci <- function(e, l, u, k = 1) sprintf(paste0("%.", k, "f (%.", k, "f a %.", k, "f)"), e, l, u)
+B13 <- function(g, m) b13[region == "País" & grupo == g & medida == m]
+D13 <- function(co, bl) dif13[contraste == co & bloque == bl]
+```
+
+# Introducción {.unnumbered}
+
+## Motivación, pregunta e hipótesis
+
+El exceso de peso afecta a cerca de cuatro de cada diez niños, niñas y adolescentes de 2 a 17 años en Argentina (ENNyS 2). Los planes de prevención suelen apuntar a la familia, a la conducta o al nivel socioeconómico, pero se sabe poco sobre **cuánto aporta cada uno y si esa importancia cambia a lo largo de la infancia**.
+
+> **Hipótesis 2 (plan doctoral).** La importancia de los determinantes conductuales, familiares y socioeconómicos del exceso de peso difiere entre grupos de edad (2-5, 6-9 y 10-17 años).
+
+**Objetivos.** (1) Cuantificar el aporte predictivo de cada bloque por grupo de edad y región. (2) Evaluar si esos aportes difieren entre edades. (3) Estudiar qué se puede y qué no se puede unir de otras encuestas (EMSE 2018, EDSA-UCA).
+
+::: {.notes}
+[A · 2:30] Presentación de los tres y de la serie. Aclarar desde el principio: el enfoque es predictivo; los aportes se miden como capacidad de predicción fuera de muestra y no como efectos causales. La encuesta es una foto en un momento.
+:::
+
+## Fuentes de datos
+
+```{r}
+kable(data.table(
+  Fuente = c("ENNyS 2 (2018-19)", "ENNyS 2, alimentos", "EMSE 2018", "EDSA-UCA (2017-23)"),
+  Población = c(sprintf("%s niños y adolescentes de 2 a 17 años, hogares urbanos", mil(nrow(d))), "los mismos chicos", sprintf("%s estudiantes de 13 a 17 años (escuelas)", mil(ext[entrena == "EMSE" & evalua == "EMSE", n])), "5 a 17 años, zonas urbanas"),
+  `Peso y talla` = c("medidos", "—", "declarados", "no tiene"),
+  Uso = c("análisis principal", "predictores adicionales", "validación externa y base unificada (13 a 17 años)", "contexto; no entra como resultado")))
+```
+
+<div class="tabla-leyenda">Tabla 1. Fuentes. No hay identificador común: salvo las dos tablas de ENNyS 2, las bases corresponden a personas distintas. SUMAR no se usa.</div>
+
+::: {.notes}
+[A · 2:00] Decir de dónde se baja cada una. La UCA es de uso no comercial y sus microdatos no se suben al repositorio. EMSE es una encuesta escolar autoadministrada; ENNyS 2 es de hogares con antropometría medida.
+:::
+
+## Variable resultado y descripción de la muestra
+
+**Exceso de peso:** z del IMC para la edad (OMS) > 2 antes de los 5 años y > 1 desde los 5. **Obesidad:** > 3 y > 2.
+
+```{r}
+f <- function(g, s, v) { r <- desc[grupo == g & sexo == s]; ci(r[[v]], r[[paste0(v, "_li")]], r[[paste0(v, "_ls")]]) }
+kable(data.table(`Grupo de edad` = c("2-5 años", "6-9 años", "10-17 años", "Total"), n = mil(desc[sexo == "Total", n]),
+  `Exceso de peso, total` = sapply(c("2-5", "6-9", "10-17", "Todos"), f, s = "Total", v = "exceso"),
+  Mujeres = sapply(c("2-5", "6-9", "10-17", "Todos"), f, s = "mujer", v = "exceso"),
+  Varones = sapply(c("2-5", "6-9", "10-17", "Todos"), f, s = "varón", v = "exceso"),
+  `Obesidad, total` = sapply(c("2-5", "6-9", "10-17", "Todos"), f, s = "Total", v = "obesidad")))
+```
+
+<div class="tabla-leyenda">Tabla 2. Prevalencia ponderada (%) con intervalo de 95 % (bootstrap de Rao-Wu, 500 réplicas). ENNyS 2.</div>
+
+::: {.notes}
+[A · 2:00] Los intervalos respetan el diseño muestral. Notar que el exceso es alto desde los 2-5 años y que los adolescentes son casi el doble de casos que los otros grupos: eso importa para comparar grupos (control por tamaño más adelante).
+:::
+
+# Métodos {.unnumbered}
+
+## Curado: de 1.830 columnas a un conjunto de predictores
+
+```{r}
+x <- inv[, .(columnas = .N), by = .(decision, motivo)][order(-columnas)]
+x[, motivo := sub("fuga: medida del propio chico", "fuga: medida del chico", motivo)]
+x <- rbind(x[1:8], data.table(decision = "fuera / otros", motivo = "consecuencia del peso, diagnósticos, fuga, texto libre, diseño y respuesta", columnas = sum(x$columnas[-(1:8)])))
+kable(x, col.names = c("Decisión", "Motivo", "Columnas"))
+```
+
+<div class="tabla-leyenda">Tabla 3. Inventario de variables: cada columna tiene una decisión escrita (`outputs/inventario_variables.csv`).</div>
+
+::: {.notes}
+[A · 1:30] Ninguna columna queda sin una decisión escrita. Abrir el inventario y mostrar tres o cuatro ejemplos.
+:::
+
+## Criterios de exclusión y armonización
+
+- **Fuga:** peso, talla, IMC y todo lo derivado del propio chico. **Consecuencia del peso:** si cree estar gordo, si hace dieta, si un profesional le avisó. Un predictor así mejora el desempeño en el papel y no sirve cuando hay que usar el modelo.
+- **Armonización:** los cuestionarios de 2-12 y 13-17 años preguntan lo mismo en columnas distintas; las frecuencias de texto pasan a veces por semana; el peso y la talla de madre y padre pasan a IMC.
+- Quedan **`r sum(lengths(b$familias))` variables** en `r length(b$familias)` familias, agrupadas luego en tres bloques:
+
+```{r}
+kable(data.table(Bloque = c("Familiar", "Socioeconómico", "Conductual"),
+  Contiene = c("peso y talla de madre y padre, composición del hogar, primera infancia y salud", "ingreso, nivel educativo, cobertura, vivienda, asistencia y compras", "alimentación, actividad física y sueño, escuela")))
+```
+
+::: {.notes}
+[A · 1:00] Ejemplo: "¿te dijeron que tenés que bajar de peso?" predice muy bien y es inútil. Los faltantes no se descartan: el boosting los usa y el modelo lineal los imputa. Siempre se incluyen sexo, edad y región.
+:::
+
+## Diseño muestral e incertidumbre
+
+- La encuesta tiene estratos, conglomerados y ponderadores: **todas las medidas son ponderadas**.
+- Los intervalos se calculan por **bootstrap de Rao-Wu** (remuestreo de conglomerados dentro de estratos; Rao y Wu, 1988), programado en `R/funciones.R`.
+- La validación cruzada **nunca parte un conglomerado**: los hermanos y vecinos no quedan a ambos lados.
+- Las comparaciones múltiples se corrigen con el método de **Holm** (1979).
+
+::: {.notes}
+[A · 1:30] Ignorar los pesos sesga las estimaciones; ignorar los conglomerados achica los errores estándar. Los intervalos de las medidas fuera de muestra reflejan la variabilidad muestral con los modelos ya ajustados, no la de reajustarlos.
+:::
+
+## Modelos y validación
+
+Tres niveles de información, con dos modelos y su promedio:
+
+| Nivel | Contiene |
+|---|---|
+| Sexo y edad | referencia |
+| Cuestionario sin padres | todo, salvo peso y talla de madre y padre |
+| Cuestionario con padres | todo |
+
+**Elastic net** (lineal penalizado) y **LightGBM** (árboles). Todo fuera de muestra: 10 pliegues por conglomerado; el parámetro de penalización y el número de árboles se eligen dentro de cada entrenamiento.
+
+$$\text{elastic net: } -\ell(\beta)+\lambda\Big[\alpha\|\beta\|_1+\tfrac{1-\alpha}{2}\|\beta\|_2^2\Big]\qquad \text{boosting: } F_m=F_{m-1}+\nu\,h_m$$
+
+::: {.notes}
+[A · 2:00] Por qué estos dos: uno penaliza y se deja leer; el otro capta curvas e interacciones sin especificarlas. Árboles chicos y aprendizaje lento porque hay ruido y pocos miles de casos.
+:::
+
+## Medida del aporte de cada bloque
+
+Para cada grupo de edad se entrena con las **8 combinaciones** de los tres bloques (siempre con sexo, edad y región). El aporte de un bloque $b$ es su **valor de Shapley** sobre la devianza explicada fuera de muestra:
+
+$$\phi_b=\sum_{S\subseteq B\setminus\{b\}}\frac{|S|!\,(|B|-|S|-1)!}{|B|!}\Big[v(S\cup\{b\})-v(S)\Big]$$
+
+donde $v(S)$ es la devianza explicada, en puntos, que agregan los bloques de $S$ a sexo, edad y región. Reparte sin doble conteo lo que los bloques comparten. Intervalos: bootstrap de Rao-Wu (1.000 réplicas). Diferencias entre edades: diferencia de las réplicas, con Holm.
+
+::: {.notes}
+[A · 2:00] Por qué Shapley: sacar un bloque y ver cuánto cae subestima a los bloques que comparten información. Es la misma idea de teoría de juegos de SHAP, aplicada a bloques enteros. Puntos de devianza explicada, no de probabilidad.
+:::
+
+# Resultados {.unnumbered}
+
+## Desempeño predictivo
+
+```{r}
+x <- perf[modelo == "promedio", .(Información = escenario, AUC = ci(auc, auc_li, auc_ls, 2), `Devianza explicada (%)` = sprintf("%.1f", explicado), Brier = sprintf("%.3f", brier))]
+kable(x)
+```
+
+<div class="tabla-leyenda">Tabla 4. Desempeño fuera de muestra (validación cruzada agrupada por conglomerado), ENNyS 2, 2 a 17 años.</div>
+
+## Desempeño predictivo: discriminación y calibración
+
+::::: {.columns}
+::: {.column width="52%"}
+![Figura 1a. Curvas ROC fuera de muestra.](../outputs/h2_roc.png){height=420}
+:::
+::: {.column width="48%"}
+![Figura 1b. Calibración de las probabilidades.](../outputs/h2_calibracion.png){height=420}
+:::
+:::::
+
+::: {.notes}
+[B · 3:00] El cuestionario solo agrega poco sobre edad y sexo. El salto grande lo dan el peso y la talla de los padres. AUC 0,5 es azar; 1 es perfecto. Calibración: entre los chicos a los que el modelo les da 60 %, cerca de 60 % tiene exceso.
+:::
+
+## Hipótesis 2: el aporte de cada bloque cambia con la edad
+
+![Figura 2. Aporte de cada bloque a la devianza explicada fuera de muestra, por grupo de edad (valor de Shapley, IC 95 %). ENNyS 2.](../outputs/h2_aporte_edad.png){height=480}
+
+::: {.notes}
+[B · 3:00] Leer de arriba hacia abajo. Familia: de 1,7 a 3,1 a 6,1 puntos. Conducta: negativa antes de los 10 (solo agrega ruido) y 2,6 en adolescentes. Nivel socioeconómico: casi nada a toda edad. El modelo completo explica 9,3 puntos en adolescentes.
+:::
+
+## ¿Las diferencias entre edades son reales?
+
+```{r}
+f <- dif13[contraste %in% c("10-17 menos 2-5", "10-17 menos 6-9")]
+f[, Bloque := c(familiar = "Familiar", `socioeconómico` = "Socioeconómico", conductual = "Conductual", total = "Total")[bloque]]
+kable(f[bloque != "total", .(Comparación = sub("menos", "vs.", contraste), Bloque, `Diferencia, puntos (IC 95 %)` = ci(diferencia, li, ls), `p (Holm)` = sprintf("%.3f", p_holm))][order(match(Comparación, c("10-17 vs. 2-5", "10-17 vs. 6-9")))])
+```
+
+<div class="tabla-leyenda">Tabla 5. Diferencia del aporte entre grupos de edad (corrección de Holm por tres bloques). Entre 2-5 y 6-9 años no hay diferencias (todos los p de Holm = 1).</div>
+
+```{r}
+cf <- ctl[bloque == "familiar", range(valor)]; cc <- ctl[bloque == "conductual", range(valor)]
+```
+
+<div class="destacado">Con los adolescentes reducidos a `r mil(round(mean(ctl$n)))` chicos, la familia se mantiene (`r n1(cf[1])` a `r n1(cf[2])`); la conducta cae a `r n1(cc[1])`–`r n1(cc[2])`: **el hallazgo más frágil**.</div>
+
+::: {.notes}
+[B · 2:30] El intervalo de cada grupo no alcanza: hay que comparar los grupos entre sí. Entre 2-5 y 6-9 no hay diferencias. 10-17 vs 2-5: familiar y conductual difieren. 10-17 vs 6-9: solo la conducta resiste Holm; la familia (p = 0,10) no. El control por tamaño descarta que el salto de la familia sea solo por tener más datos.
+:::
+
+## Magnitud en probabilidad
+
+![Figura 3. Diferencia ajustada de probabilidad de exceso de peso asociada a cada factor, por grupo de edad (regresión logística ponderada con estandarización marginal). ENNyS 2.](../outputs/h2_factores.png){height=480}
+
+::: {.notes}
+[B · 2:30] Madre con obesidad: unos 8 puntos a los 2-5 años y 28 a los 10-17. Los factores socioeconómicos quedan cerca de cero. Bebidas azucaradas con signo negativo: causalidad inversa. Asociaciones, no efectos; la herencia y el ambiente compartido no se separan con estos datos.
+:::
+
+## Heterogeneidad territorial
+
+![Figura 4. Aporte de cada bloque por región y grupo de edad (puntos de devianza). Cada casillero tiene unos pocos cientos de chicos.](../outputs/h2_territorio.png){height=470}
+
+::: {.notes}
+[B · 1:30] La familia es el bloque que más aporta en casi todas las regiones y el patrón por edad se repite; Cuyo es la excepción en adolescentes. No se hizo una prueba formal de diferencias entre regiones: se lee el patrón, no el decimal.
+:::
+
+## Generalización a una región no vista
+
+![Figura 5. AUC al entrenar con las cinco regiones restantes y evaluar en la sexta, frente a entrenar con todas (IC 95 %).](../outputs/h2_regiones.png){height=420}
+
+El AUC no cae de forma apreciable al dejar una región afuera; los intervalos se solapan en todas.
+
+::: {.notes}
+[B · 1:00] La relación entre estos predictores y el peso se parece en todo el país. No es una prueba de equivalencia: con unos cientos de chicos por región los intervalos son anchos.
+:::
+
+```{r}
+pvu <- L("t15_prevalencias.csv"); sbu <- L("t15_sesgo.csv"); hp <- het[variante == "principal"]
+rz <- pvu[fuente == "EMSE 2018" & variable == "exceso", pct] / pvu[fuente == "ENNyS 2" & variable == "exceso", pct]
+dx <- pvd[variable != "exceso", range(abs(diferencia_pp))]; de <- pvd[variable == "exceso"]
+ch <- sbu[sp == .97 & abs(sens - .8) < 1e-9, max(abs(or_emse_corregida - or_emse_observada))]
+ped <- hp[which.min(p)]
+nm <- c(padres_secundario = "educación de los padres", fruta_diaria = "fruta", verdura_diaria = "verdura", gaseosa_diaria = "bebida azucarada", snacks_semanal = "snacks", sedentario_3h = "sedentarismo")
+```
+
+# Base unificada ENNyS 2 + EMSE {.unnumbered}
+
+## Armonización de las variables comunes
+
+```{r}
+kable(data.table(Variable = c("Exceso de peso", "Fruta, verdura, bebida azucarada", "Snacks", "Sedentarismo (3 h o más)", "Padres con secundario"),
+  `ENNyS 2` = c("IMC z > 1; medido", "frecuencia semanal ≥ 7", "frecuencia semanal ≥ 1", "horas sedentarias totales", "nivel del hogar"),
+  `EMSE 2018` = c("IMC z > 1; declarado", "1 vez al día o más", "1 a 3 veces o más", "una pregunta, 3-4 h o más", "el mayor, según el estudiante"),
+  Parecido = c("medio", "medio", "bajo", "bajo", "medio")))
+```
+
+<div class="tabla-leyenda">Tabla 6. Armonización (detalle de las siete variables en el cuaderno 15). "Parecido" es una valoración propia: por eso la sección siguiente **mide** las diferencias.</div>
+
+EMSE **no trae** peso y talla de los padres, ingreso ni región: el bloque familiar y el territorio no pueden probarse acá.
+
+::: {.notes}
+[C · 2:00] Cada decisión de corte está en la tabla: por ejemplo, fruta diaria es frecuencia semanal 7 o más en ENNyS 2 y 1 vez al día o más en EMSE. Dónde pueden diferir: el listado de alimentos, quién responde (hogar o estudiante) y que el tiempo sentado se arma de varias fuentes en ENNyS 2 y con una sola pregunta en EMSE. EMSE es una encuesta escolar, ENNyS 2 es de hogares: las poblaciones tampoco son idénticas.
+:::
+
+## ¿Las dos encuestas dan niveles comparables?
+
+![Figura 6. Porcentaje estandarizado por edad y sexo (patrón: estructura de EMSE) y diferencia EMSE − ENNyS 2, con IC 95 % (bootstrap de Rao-Wu, 300 réplicas). Adolescentes de 13 a 17 años.](../outputs/h2_u_niveles.png){height=340}
+
+Las seis variables difieren entre `r round(dx[1])` y `r round(dx[2])` puntos. El exceso de peso es `r n1(abs(de$diferencia_pp))` puntos menor en EMSE (cociente `r n2(rz)`), del orden del 0,823 (IC 0,775 a 0,875) de He, Cai y Fan (2018) para peso declarado frente a medido.
+
+::: {.notes}
+[C · 2:00] Si las dos encuestas preguntaran lo mismo a poblaciones parecidas, los porcentajes serían cercanos. No lo son. La coincidencia con el meta-análisis es compatible con que el peso declarado explique la brecha del exceso de peso, pero no lo prueba: las encuestas difieren también en el modo de aplicación (hogares vs. escuelas).
+:::
+
+## ¿Los hábitos se asocian igual con el exceso de peso?
+
+![Figura 7. Razón de chances ajustada por sexo y edad (izquierda) y cociente de razones de chances EMSE / ENNyS 2 (derecha), con IC 95 %. Corrección de Holm sobre los seis hábitos.](../outputs/h2_unificada.png){height=300}
+
+Ninguna diferencia resiste Holm (menor p corregido `r sprintf("%.2f", min(hp$p_holm))`; `r nm[[ped$variable]]`: p sin corregir `r sprintf("%.3f", ped$p)`). Con unos 2.300 adolescentes en ENNyS 2 hay poco poder: **no hay evidencia firme de que difieran ni de que coincidan**.
+
+::: {.notes}
+[C · 2:00] El contraste se hace con el bootstrap de cada encuesta por separado (son independientes). I² con dos estudios es solo descriptivo y no se muestra. Variantes: sedentarismo sin juego en ENNyS 2; categoría "sin dato" en educación. Ver cuaderno 15, tabla de variantes.
+:::
+
+## ¿Lo explica el peso declarado de EMSE?
+
+![Figura 8. Razón de chances bruta de EMSE corregida por clasificación errónea del exceso de peso (especificidad 0,97), según la sensibilidad supuesta, frente a la de ENNyS 2 (banda: IC 95 %).](../outputs/h2_u_sesgo.png){height=345}
+
+Reproducir el exceso de EMSE exige una sensibilidad de `r n2(cal[abs(especificidad-.95)<1e-9, sensibilidad])` a `r n2(cal[abs(especificidad-.99)<1e-9, sensibilidad])`; con ese rango las razones de chances se mueven menos de `r n2(ceiling(ch * 100) / 100)`: **el peso declarado explica el nivel, no las diferencias de asociación**.
+
+::: {.notes}
+[C · 2:00] Análisis de sensibilidad por clasificación errónea no diferencial del resultado. No se toma una sensibilidad de la literatura como dato: se calibra la sensibilidad que reproduce el exceso de EMSE a partir del de ENNyS 2, bajo el supuesto fuerte de que la prevalencia verdadera es la misma tras igualar edad y sexo. Las razones de chances son brutas, sin ajustar. Como la especificidad es alta, la corrección casi no cambia las razones.
+:::
+
+## Aporte de los bloques conductual y socioeconómico en 13 a 17 años
+
+![Figura 9. Aporte de cada bloque (valor de Shapley, puntos de devianza explicada fuera de muestra) con las seis variables comunes, IC 95 %.](../outputs/h2_u_bloques.png){height=250}
+
+```{r}
+tt <- blu[medida == "total"]
+```
+
+Las seis variables explican `r n2(tt[base == "ENNyS 2", valor])` puntos de devianza en ENNyS 2, `r n2(tt[base == "EMSE 2018", valor])` en EMSE y `r n2(tt[base == "Unidas", valor])` unidas (n = `r mil(tt[base == "Unidas", n])`), frente a los `r n1(B13("10-17", "conductual")$valor)` del bloque conductual completo de ENNyS 2: **no reproducen ese aporte**. Con las 70 preguntas de EMSE el AUC es de solo `r n2(techo[modelo=="promedio", auc])`.
+
+::: {.notes}
+[C · 1:30] Es una limitación y no una refutación: con pocas variables comunes no se reproduce el aporte conductual, y el mayor aporte conocido (peso y talla de los padres) no existe en EMSE. El techo de EMSE de 0,61 de AUC muestra que, con peso declarado y sin padres, el problema es difícil aun con 70 preguntas.
+:::
+
+# Discusión {.unnumbered}
+
+## Hallazgos principales
+
+1. **La importancia de los determinantes cambia con la edad** (hipótesis 2): en la adolescencia pesan más la familia y la conducta (diferencia 10-17 vs. 2-5: familiar `r n1(D13("10-17 menos 2-5", "familiar")$diferencia)` y conductual `r n1(D13("10-17 menos 2-5", "conductual")$diferencia)` puntos; ambas con p de Holm < 0,05). Lo socioeconómico aporta poco a toda edad.
+2. **La familia es el resultado robusto; la conducta, el frágil:** el aporte conductual depende del tamaño de la muestra de adolescentes.
+3. **A nivel de grupo de riesgo el modelo discrimina de manera moderada** (AUC `r n2(perf[modelo=="promedio" & escenario=="Cuestionario con padres", auc])` con peso y talla de los padres); para un niño en particular, no.
+4. **Unir encuestas exige medir primero si miden lo mismo:** las preguntas comunes dan niveles distintos y no reproducen el aporte conductual de ENNyS 2.
+
+::: {.notes}
+[C · 2:00] Punto 2: el aporte familiar se mantiene aun achicando la muestra; el conductual no. Punto 3: el intervalo conforme del z-score mide más de cuatro desvíos (apéndice).
+:::
+
+## Limitaciones
+
+- **Diseño transversal:** hay asociación y no causalidad; hay señales de causalidad inversa (bebidas azucaradas).
+- **Peso y talla de los padres, hábitos y dieta son declarados** en ENNyS 2; en EMSE también lo son el peso y la talla del estudiante.
+- **El aporte se mide como capacidad de predicción**: un bloque con aporte pequeño puede importar en la población si actúa a través de otros.
+- Los intervalos de las diferencias no incluyen la variabilidad de reajustar los modelos. No se hizo una prueba formal entre regiones.
+- Población urbana; el departamento solo se deduce en las ciudades grandes (piloto de la hipótesis 3).
+
+::: {.notes}
+[C · 1:30] Cada límite es un paso siguiente: datos longitudinales y mediciones objetivas de los padres.
+:::
+
+## Conclusiones
+
+- La hipótesis 2 recibe apoyo: **el peso relativo de la familia y de la conducta crece en la adolescencia**; lo socioeconómico suma poco a toda edad.
+- La señal más fuerte y estable es **el peso de la madre y del padre**.
+- Combinar ENNyS 2 con EMSE solo es posible en 13 a 17 años y con pocas variables; sirve para **contrastar** las encuestas, no para repetir la hipótesis 2.
+- **Próximos pasos:** una prueba formal entre regiones, datos longitudinales y la hipótesis 3 con más exposiciones ambientales.
+
+::: {.notes}
+[C · 1:30] Respuesta corta a las preguntas del video 1. Código: repositorio de GitHub (link en la descripción). Contacto: correo del grupo.
+:::
+
+## Referencias
+
+::: {.nota}
+- de Onis M, et al. (2007). Development of a WHO growth reference for school-aged children and adolescents. *Bull World Health Organ* 85: 660-667.
+- He J, Cai Z, Fan X (2018). How accurate is the prevalence of overweight and obesity in children and adolescents derived from self-reported data? A meta-analysis. *Public Health Nutr* 21(10): 1865-1873.
+- Holm S (1979). A simple sequentially rejective multiple test procedure. *Scand J Stat* 6: 65-70.
+- Rao JNK, Wu CFJ (1988). Resampling inference with complex survey data. *J Am Stat Assoc* 83: 231-241.
+- Ministerio de Salud de la Nación. Segunda Encuesta Nacional de Nutrición y Salud (ENNyS 2), 2018-2019. Encuesta Mundial de Salud Escolar (EMSE), 2018: base abierta y libro de códigos.
+- Friedman J, Hastie T, Tibshirani R (2010). Regularization paths for generalized linear models via coordinate descent. *J Stat Softw* 33(1). Ke G, et al. (2017). LightGBM. *NeurIPS*.
+:::
+
+# Apéndice {.unnumbered}
+
+## A1. Distribución del IMC frente a la referencia OMS
+
+![Figura A1. Percentiles del puntaje z de IMC por edad (regresión cuantílica ponderada) y referencia OMS. ENNyS 2.](../outputs/h2_curvas_oms.png){height=440}
+
+## A2. Utilidad para decidir a quién medir primero
+
+```{r}
+kable(tam[, .(`Se mide al` = paste0(100 * marcados, " % de mayor riesgo"), `Se detecta (%)` = round(100 * sensibilidad), `De los marcados, con exceso (%)` = round(100 * valor_predictivo))])
+```
+
+![Figura A2. Curva de decisión (beneficio neto), predicciones fuera de muestra. Sin intervalos de incertidumbre: lectura descriptiva.](../outputs/h2_decision.png){height=245}
+
+## A3. Forma de las relaciones (GAM)
+
+![Figura A3. Efectos parciales de un GAM con curvas penalizadas (banda: ±2 errores estándar).](../outputs/h2_gam.png){height=440}
+
+AUC `r sprintf("%.3f", gam[modelo == "GAM, variables elegidas", auc])` frente a `r sprintf("%.3f", gam[modelo == "boosting", auc])` del boosting. Con las 128 variables a la vez el GAM sobreajusta.
+
+## A4. Incertidumbre para un niño en particular (predicción conforme)
+
+$$E_i=\max\{\hat q_{0,05}(x_i)-z_i,\; z_i-\hat q_{0,95}(x_i)\},\qquad C(x)=[\hat q_{0,05}(x)-Q,\;\hat q_{0,95}(x)+Q]$$
+
+```{r}
+kable(ic[, .(Información = escenario, `Cobertura (%)` = round(100 * cobertura, 1), `Ancho medio (z)` = round(ancho, 2))])
+```
+
+El intervalo cubre lo que promete pero mide más de 4 desvíos: abarca de bajo peso a obesidad.
+
+## A5. ¿Aporta algo propio lo socioeconómico?
+
+![Figura A4. Aporte del bloque solo (punto vacío) y lo que se pierde al quitarlo del modelo completo (punto lleno), por grupo de edad.](../outputs/h2_solo_unico.png){height=360}
+
+## A6. Comparabilidad con la EDSA-UCA
+
+```{r}
+kable(cuca[, .(Indicador = indicador, `ENNyS 2 (%)` = round(100 * `ENNyS 2 (2018-19)`), `UCA 2018-19 (%)` = round(100 * `UCA 2018-19`))])
+```
+
+<div class="tabla-leyenda">Tabla A1. Pantallas y deporte difieren en unos 20 puntos o más entre encuestas: quedan fuera de los modelos que cruzan la UCA.</div>
+
+## A7. Validación externa en EMSE
+
+```{r}
+kable(ext[, .(`Se entrena en` = entrena, `Se evalúa en` = evalua, n = mil(n), AUC = ci(auc, li, ls, 2), `Predicho (%)` = round(100 * predicho), `Observado (%)` = round(100 * observado))])
+```
+
+<div class="tabla-leyenda">Tabla A2. Con ocho variables comunes, el modelo de una encuesta casi no ordena en la otra.</div>
+
+## A8. Clima (hipótesis 3 en piloto): cinco formas de probarlo
+
+```{r}
+kable(data.table(
+  Forma = c("Zonas climáticas (k-means)", "Curvas e interacción temperatura × lluvia", "Mapa: latitud y longitud", "Según edad y actividad", "Como predictor"),
+  Resultado = c(sprintf("no distinguen (p = %.2f); las regiones sí (p = %.2f)", zon[1, p], zon[2, p]), sprintf("sin interacción (p = %.2f)", cur[grepl("^te", termino), p]),
+                "hay un patrón (p < 0,001) y el clima no lo explica", sprintf("sin diferencias (menor p corregido: %.2f)", min(intx$p_holm)),
+                sprintf("diferencia de AUC %.3f (%.3f a %.3f)", prcl[modelo == "promedio", auc_con - auc_sin], prcl[modelo == "promedio", li], prcl[modelo == "promedio", ls]))))
+```
+
+<div class="tabla-leyenda">Tabla A3. Análisis ecológico en ciudades grandes: hay 94 lugares y no miles de chicos. La interacción clima × nivel socioeconómico no resiste Holm (menor p = `r n2(min(nse$p_holm))`).</div>
+
+## A9. Clima y exceso de peso
+
+![Figura A5. Razones de chances de cada variable climática (clima NASA POWER por departamento; 94 departamentos). Ninguna resiste la corrección por comparaciones múltiples.](../outputs/h2_clima_or.png){height=420}
+
+## A10. Mapa del exceso estimado por departamento
+
+![Figura A6. Exceso estimado para un chico de 10 años de ingreso medio, por departamento. Contornos: IGN. Sin intervalos: lectura descriptiva.](../outputs/h2_mapa.png){height=520}

@@ -1,0 +1,83 @@
+---
+title: "03 · ¿Hace falta más flexibilidad? Interacciones, elastic net y GAM"
+format: {html: {embed-resources: true}}
+execute: {warning: false, message: false}
+---
+
+```{r}
+source("../R/funciones.R"); suppressMessages({library(glmnet); library(mgcv)})
+d <- readRDS("../outputs/base_analitica.rds")
+d$w <- d$peso / mean(d$peso)
+d[, oms := factor(edad_m >= 60, c(FALSE, TRUE), c("corte z>2", "corte z>1"))]  # el escalón va donde cambia la definición (60 meses)
+vars <- c(BASE, unlist(BLOQUES, use.names = FALSE))
+K <- 10; f <- pliegues(d, K)
+```
+
+Seis candidatos (`base` usa solo sexo y edad: mide cuánto agregan los determinantes), todos evaluados fuera de muestra sin partir conglomerados.
+
+```{r}
+f_int <- as.formula(paste("exceso ~ grupo * (", paste(vars, collapse = " + "), ")"))
+X <- model.matrix(f_int, as.data.frame(d))[, -1]   # misma matriz de diseño que el GLM con interacciones
+libres <- as.numeric(!grepl("^(grupo[^:]*|sexo[^:]*|edad)(:(sexo.*|edad))?$", colnames(X)))  # sexo, edad y grupo sin penalizar
+oof <- data.table(nulo = 0, base = 0, glm = 0, glm_int = 0, enet = 0, gam = 0)[rep(1, nrow(d))]
+f_glm <- formula_de("exceso", c(vars, "grupo"))
+f_gam <- as.formula(paste("exceso ~ sexo + oms + s(edad, by = sexo, k = 12) +",
+                          paste(setdiff(vars, c("sexo", "edad")), collapse = " + ")))
+usados <- numeric(K)
+for (k in 1:K) {
+  tr <- f != k; te <- f == k
+  oof$nulo[te] <- weighted.mean(d$exceso[tr], d$w[tr])
+  fb <- bam(exceso ~ sexo + oms + s(edad, by = sexo, k = 12), quasibinomial, data = d[tr], weights = w, discrete = TRUE)
+  oof$base[te] <- predict(fb, d[te], type = "response")
+  for (m in c("glm", "glm_int")) {
+    fit <- suppressWarnings(glm(if (m == "glm") f_glm else f_int, quasibinomial, data = d[tr], weights = w))
+    set(oof, which(te), m, predict(fit, d[te], type = "response"))
+  }
+  cv <- cv.glmnet(X[tr, ], d$exceso[tr], weights = d$w[tr], family = "binomial", alpha = 0.5, penalty.factor = libres,
+                  foldid = pliegues(d[tr], 5, semilla = k))
+  oof$enet[te] <- predict(cv, X[te, ], s = "lambda.min", type = "response")[, 1]
+  usados[k] <- sum(as.matrix(coef(cv, s = "lambda.min"))[-1, 1] != 0)
+  fg <- bam(f_gam, quasibinomial, data = d[tr], weights = w, discrete = TRUE)
+  oof$gam[te] <- predict(fg, d[te], type = "response")
+}
+comp <- rbindlist(lapply(names(oof), function(m) data.table(modelo = m,
+  devianza = weighted.mean(devianza(d$exceso, oof[[m]]), d$peso),
+  brier = weighted.mean((d$exceso - oof[[m]])^2, d$peso),
+  AUC = auc_pond(d$exceso, oof[[m]], d$peso))))
+fwrite(comp, "../outputs/t03_modelos.csv")
+knitr::kable(comp, digits = 4, caption = "Desempeño fuera de muestra (10 pliegues por conglomerado)")
+cat("Coeficientes no nulos en elastic net (mediana):", median(usados), "de", ncol(X))
+```
+
+## Calibración
+
+```{r}
+#| fig-width: 7
+#| fig-height: 5
+cal <- rbindlist(lapply(c("glm", "enet", "gam"), function(m) {
+  x <- data.table(p = oof[[m]], y = d$exceso, w = d$peso)
+  x[, b := cut(p, quantile(p, 0:10 / 10), include.lowest = TRUE, labels = FALSE)]
+  x[, .(pred = weighted.mean(p, w), obs = weighted.mean(y, w)), keyby = b][, modelo := m]
+}))
+g <- ggplot(cal, aes(pred, obs, colour = modelo)) + geom_abline(linetype = 2) + geom_line() + geom_point() +
+  labs(x = "Probabilidad predicha", y = "Proporción observada") + coord_equal(xlim = c(0, .7), ylim = c(0, .7)) + tema
+ggsave("../outputs/f03_calibracion.png", g, width = 7, height = 5, dpi = 150); g
+```
+
+## Forma del efecto de la edad (GAM)
+
+```{r}
+#| fig-width: 8
+#| fig-height: 4.5
+fg <- bam(f_gam, quasibinomial, data = d, weights = w, discrete = TRUE)
+nueva <- CJ(edad = seq(2, 17.9, .1), sexo = levels(d$sexo))
+ref <- d[1, ]
+for (v in setdiff(vars, c("sexo", "edad"))) set(ref, 1L, v, if (is.factor(d[[v]])) factor(levels(d[[v]])[1], levels(d[[v]])) else median(d[[v]]))
+nd <- cbind(nueva, ref[rep(1, nrow(nueva)), setdiff(vars, c("sexo", "edad")), with = FALSE])
+nd[, oms := factor(edad * 12 >= 60, c(FALSE, TRUE), levels(d$oms))]
+nd$p <- predict(fg, nd, type = "response")
+g <- ggplot(nd, aes(edad, p, colour = sexo)) + geom_line(linewidth = .9) + geom_vline(xintercept = 5, linetype = 3) +
+  labs(x = "Edad (años)", y = "P(exceso de peso), perfil de referencia",
+       subtitle = "El salto de los 5 años es el cambio de punto de corte de la OMS, no biología") + tema
+ggsave("../outputs/f03_gam_edad.png", g, width = 8, height = 4.5, dpi = 150); g
+```

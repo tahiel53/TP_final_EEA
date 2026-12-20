@@ -1,0 +1,102 @@
+---
+title: "02 · Punto de partida: modelos lineales y lineales generalizados"
+format: {html: {embed-resources: true}}
+execute: {warning: false, message: false}
+---
+
+```{r}
+source("../R/funciones.R")
+d <- readRDS("../outputs/base_analitica.rds")
+rw <- pesos_replicados(d, B = 300)
+vars <- c(BASE, unlist(BLOQUES, use.names = FALSE))
+```
+
+## Logística ponderada por grupo etario
+
+Estimación puntual con pesos muestrales; errores estándar por bootstrap del diseño (estratos y conglomerados).
+
+```{r}
+ajustar_log <- function(i, w) {
+  x <- d[i]; x$w <- w[i] / mean(w[i])
+  coef(suppressWarnings(glm(formula_de("exceso", vars), family = quasibinomial, data = x, weights = w)))
+}
+or <- rbindlist(lapply(levels(d$grupo), function(g) {
+  i <- which(d$grupo == g)
+  est <- ajustar_log(i, d$peso)
+  reps <- apply(rw, 2, function(w) ajustar_log(i, w))
+  r <- resumen_boot(est, reps); r[, grupo := g]
+}))
+or[, `:=`(OR = exp(est), OR_li = exp(li), OR_ls = exp(ls))]
+fwrite(or, "../outputs/t02_or.csv")
+knitr::kable(or[termino != "(Intercept)", .(grupo, termino, OR, OR_li, OR_ls)], digits = 2)
+```
+
+```{r}
+#| fig-width: 9
+#| fig-height: 8
+g <- ggplot(or[!termino %in% c("(Intercept)", "edad")], aes(OR, termino, colour = grupo)) +
+  geom_vline(xintercept = 1, linetype = 2, colour = "grey50") +
+  geom_pointrange(aes(xmin = OR_li, xmax = OR_ls), position = position_dodge(width = .7), size = .25) +
+  scale_x_log10() + labs(x = "Razón de odds (escala log)", y = NULL, colour = "Edad") + scale_colour_discrete(limits = EDADES) + tema
+ggsave("../outputs/f02_or.png", g, width = 9, height = 8, dpi = 150); g
+```
+
+## Modelo lineal sobre el z-score y sus supuestos
+
+```{r}
+d$w <- d$peso / mean(d$peso)
+ml <- lm(formula_de("z", c(vars, "grupo")), data = d, weights = w)
+d[, `:=`(res = z - fitted(ml), ajust = fitted(ml))]
+supuestos <- d[, .(desvio = sqrt(weighted.mean(res^2, peso)),
+                   asimetria = weighted.mean(res^3, peso) / weighted.mean(res^2, peso)^1.5,
+                   curtosis = weighted.mean(res^4, peso) / weighted.mean(res^2, peso)^2), keyby = grupo]
+fwrite(supuestos, "../outputs/t02_supuestos.csv")
+knitr::kable(supuestos, digits = 2, caption = "Residuos: si fueran normales homocedásticos, mismo desvío, asimetría 0 y curtosis 3")
+r2 <- 1 - d[, weighted.mean(res^2, peso)] / d[, weighted.mean((z - weighted.mean(z, peso))^2, peso)]
+cat("R2 ponderado:", round(r2, 3))
+```
+
+```{r}
+#| fig-width: 9
+#| fig-height: 3.8
+g <- ggplot(d, aes(sample = res)) + stat_qq(size = .3) + stat_qq_line() + facet_wrap(~grupo) +
+  labs(x = "Cuantiles normales", y = "Residuos") + tema
+ggsave("../outputs/f02_qq.png", g, width = 9, height = 3.8, dpi = 150); g
+```
+
+## ¿Los determinantes actúan distinto según la edad o la región? Test de interacciones
+
+Predecir mejor y estar asociado no son lo mismo (videos 4.47 a 4.49), así que la hipótesis de heterogeneidad
+se prueba también de forma inferencial: test de Wald conjunto de los términos de interacción de cada bloque,
+con la matriz de varianzas estimada por las réplicas bootstrap del diseño y referencia F
+(grados de libertad del diseño = conglomerados − estratos). Corrección de Holm por los 7 tests.
+
+```{r}
+ddf <- uniqueN(d$upm) - uniqueN(d$estrato)
+wald_bloques <- function(f, moderador, bloques) {
+  ajustar <- function(w) {
+    x <- d; x$.w <- w / mean(w)
+    coef(suppressWarnings(glm(f, family = quasibinomial, data = x, weights = .w)))
+  }
+  est <- ajustar(d$peso); reps <- apply(rw, 2, ajustar)
+  V <- tcrossprod(reps - est) / ncol(reps)
+  rbindlist(lapply(bloques, function(b) {
+    es_del_bloque <- function(p) any(sapply(BLOQUES[[b]], function(v) any(startsWith(p, v))))
+    k <- which(sapply(strsplit(names(est), ":", fixed = TRUE), function(p)
+      length(p) == 2 && any(startsWith(p, moderador)) && es_del_bloque(p)))
+    q <- length(k)
+    W <- drop(est[k] %*% solve(V[k, k], est[k]))
+    Fa <- W * (ddf - q + 1) / (ddf * q)
+    data.table(moderador = moderador, bloque = b, gl = q, F = Fa, p = pf(Fa, q, ddf - q + 1, lower.tail = FALSE))
+  }))
+}
+todas <- paste(vars, collapse = " + ")
+tests <- rbind(
+  wald_bloques(as.formula(paste("exceso ~ grupo * (", todas, ")")), "grupo", names(BLOQUES)),
+  wald_bloques(as.formula(paste("exceso ~ grupo +", todas, "+ region:(",
+    paste(unlist(BLOQUES[c("conductual", "familiar", "socioeconomico")]), collapse = " + "), ")")),
+    "region", c("conductual", "familiar", "socioeconomico")))
+tests[, p_holm := p.adjust(p, "holm")]
+fwrite(tests, "../outputs/t02_interacciones.csv")
+knitr::kable(tests, digits = 3)
+```

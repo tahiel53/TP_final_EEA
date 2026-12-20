@@ -1,0 +1,5 @@
+nivel,desvio,correlacion_intraclase,ajuste
+departamento,0.160243845521053,0.00756295142607334,sexo y edad
+radio,0.282313700982788,0.0234742921225118,sexo y edad
+departamento,0.168170499285214,0.00834034506017601,cuestionario completo
+radio,0.269732158252601,0.0214560536507662,cuestionario completo

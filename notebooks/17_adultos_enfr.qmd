@@ -1,0 +1,52 @@
+---
+title: "17 · Complemento: obesidad en adultos (ENFR 2018)"
+format: {html: {embed-resources: true}}
+execute: {warning: false, message: false}
+---
+
+**No es parte de la hipótesis ni se une con las bases de chicos**: la ENFR solo tiene personas de 18 años y más. Sirve
+para entender el resultado en niños y adolescentes, donde la obesidad de la madre y del padre es lo que más aporta y el
+nivel socioeconómico casi nada: ¿el nivel socioeconómico se asocia con la obesidad en los adultos?
+
+Análisis con un conjunto reducido de variables. Peso y talla medidos (paso 2),
+ponderador `wf2p` y sus 200 réplicas bootstrap del INDEC. Datos: `ENFR2018_baseusuario.zip` y
+`base_replicas_enfr2018.zip` de INDEC, descomprimidos en `data/raw/enfr/` como `enfr2018_usuario.txt` y
+`enfr2018_replicas.txt`.
+
+```{r}
+suppressMessages({library(data.table); library(splines)})
+a <- fread("../data/raw/enfr/enfr2018_usuario.txt",
+           select = c("id", "bhch03", "bhch04", "nivel_instruccion", "region", "bima07", "bima10", "bima06", "bima09", "wf2p"))
+rep_cols <- paste0("wf2p_rep", 1:200)
+r <- fread("../data/raw/enfr/enfr2018_replicas.txt", select = c("id", rep_cols))
+a <- a[bima06 == 1 & bima09 == 1]
+a[, `:=`(imc = bima10 / (bima07 / 100)^2, edad = bhch04,
+         sexo = factor(fifelse(bhch03 == 1, "Varones", "Mujeres"), c("Varones", "Mujeres")),
+         educ = factor(fcase(nivel_instruccion %in% c(1, 2, 3, 8), "Hasta primario", nivel_instruccion %in% 4:5, "Secundario",
+                             nivel_instruccion %in% 6:7, "Superior"), c("Hasta primario", "Secundario", "Superior")),
+         region = factor(region))]
+a <- a[!is.na(imc) & imc > 12 & imc < 70 & !is.na(educ) & wf2p > 0]
+R <- as.matrix(r[match(a$id, id), ..rep_cols])
+a[, ob := as.integer(imc >= 30)]
+nrow(a)
+```
+
+Obesidad estandarizada por edad y región (regresión logística ponderada por sexo), según educación.
+
+```{r}
+pred <- function(w) {
+  unlist(lapply(levels(a$sexo), function(s) {
+    i <- a$sexo == s; k <- a[i]; k$w <- w[i] / mean(w[i])
+    m <- suppressWarnings(glm(ob ~ educ + ns(edad, 4) + region, binomial, k, weights = w))
+    sapply(levels(a$educ), function(e) { z <- copy(k); z$educ <- factor(e, levels(a$educ)); 100 * weighted.mean(suppressWarnings(predict(m, z, type = "response")), k$w) })
+  }), use.names = FALSE)
+}
+est <- pred(a$wf2p); reps <- apply(R, 2, pred)
+res <- data.table(sexo = rep(levels(a$sexo), each = 3), educ = rep(levels(a$educ), 2), pct = est)
+# varianza bootstrap alrededor de la estimación, como indica el INDEC
+ee <- sqrt(rowMeans((reps - est)^2)); res[, `:=`(li = pct - 1.96 * ee, ls = pct + 1.96 * ee, n = nrow(a))]
+# interacción: cambio (superior - primario) en mujeres menos el mismo cambio en varones
+int <- (est[6] - est[4]) - (est[3] - est[1])
+res[, `:=`(interaccion = int, interaccion_ee = sqrt(mean(((reps[6, ] - reps[4, ]) - (reps[3, ] - reps[1, ]) - int)^2)))]
+fwrite(res, "../outputs/t17_adultos.csv"); knitr::kable(res, digits = 1)
+```

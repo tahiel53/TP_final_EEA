@@ -1,0 +1,36 @@
+# Estilo común de todas las figuras ---------------------------------------------------
+# Se carga desde R/funciones.R, así que los cuadernos, la presentación y R/figuras_h2.R
+# comparten tema, paleta y fuente. Paleta: azul, naranja y aguamarina validadas para
+# daltonismo (las tres primeras); rampa de azules para lo ordenado (por ejemplo la edad).
+suppressMessages(library(ggplot2))
+TINTA <- "#191919"; GRIS <- "#666666"; LINEA <- "#e6e6e3"
+PALETA <- c("#2a78d6", "#f47230", "#00b894", "#6a4ce2", "#ee7fac", "#f2a600")
+EDAD <- c("2-5" = "#86b6ef", "6-9" = "#2a78d6", "10-17" = "#0d366b")
+BLOQUE <- c(familiar = "#257de0", socioeconómico = "#f47230", conductual = "#00b894")
+AZUL_BAJO <- "#eef5fd"; AZUL_ALTO <- "#0d366b"
+
+estilo_base <- function(base = 15) theme_minimal(base_size = base, base_family = "Segoe UI") +
+  theme(text = element_text(colour = TINTA), axis.text = element_text(colour = GRIS), panel.grid.minor = element_blank(),
+        panel.grid.major = element_line(colour = LINEA, linewidth = .4), legend.position = "top", legend.justification = "left",
+        legend.margin = margin(0, 0, 0, 0), plot.title = element_text(face = "bold", size = base + 4), plot.title.position = "plot",
+        plot.subtitle = element_text(colour = GRIS, size = base - 2, margin = margin(b = 10)),
+        plot.caption = element_text(colour = GRIS, size = base - 4.5, hjust = 0), plot.caption.position = "plot",
+        strip.text = element_text(face = "bold", hjust = 0, size = base - 1), plot.margin = margin(14, 18, 10, 14),
+        palette.colour.discrete = PALETA, palette.fill.discrete = PALETA,
+        palette.colour.continuous = c(AZUL_BAJO, AZUL_ALTO), palette.fill.continuous = c(AZUL_BAJO, AZUL_ALTO))
+estilo <- estilo_base(15)
+tema <- estilo_base(13)           # para los cuadernos, con figuras más chicas
+
+# gráficos en un dispositivo que dibuja bien la fuente
+if (requireNamespace("ragg", quietly = TRUE)) {
+  ggsave <- function(..., device = ragg::agg_png, bg = "white") ggplot2::ggsave(..., device = device, bg = bg)
+  if (requireNamespace("knitr", quietly = TRUE)) knitr::opts_chunk$set(dev = "ragg_png", dpi = 150)
+}
+
+# Contorno de las provincias (R/mapa.R lo arma desde la capa del IGN) -------------------
+mapa_arg <- function(relleno = "#f4f4f1", borde = "#c4c4bc") {
+  f <- c("data/raw/mapa/provincias_simplificado.csv", "../data/raw/mapa/provincias_simplificado.csv")
+  f <- f[file.exists(f)][1]; if (is.na(f)) stop("Falta data/raw/mapa/provincias_simplificado.csv: correr R/mapa.R")
+  m <- data.table::fread(f, encoding = "UTF-8")
+  geom_polygon(data = m, aes(lon, lat, group = grupo), fill = relleno, colour = borde, linewidth = .3, inherit.aes = FALSE)
+}

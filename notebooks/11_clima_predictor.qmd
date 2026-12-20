@@ -1,0 +1,144 @@
+---
+title: "11 · Cinco formas de usar el clima para explicar el exceso de peso"
+format: {html: {embed-resources: true}}
+execute: {warning: false, message: false}
+---
+
+El cuaderno 09 usaba el clima como promedios anuales, uno por vez y en forma lineal. Acá se toman ideas de dos trabajos del
+Grupo de Bioestadística Aplicada (Exactas UBA) sobre malnutrición y se aplican al **exceso de peso**:
+
+| Idea del antecedente | Cómo se usa acá |
+|---|---|
+| Variables bioclimáticas, con estacionalidad (Echeverría y col.) | temperatura y lluvia anuales y su variación entre meses |
+| Comparar zonas ecológicas (Echeverría y col.) | zonas climáticas armadas con k-means |
+| Curvas suaves e interacción temperatura × lluvia (Echeverría y col.) | GAM con `te()` |
+| Estructura espacial (Flaibani y col.) | superficie suave sobre latitud y longitud |
+| Propias, por la hipótesis del trabajo | el clima según la edad y según la actividad |
+
+```{r}
+source("../R/curado_completo.R"); source("../R/modelado.R")
+suppressMessages({library(mgcv); library(lme4); library(splines); library(ggplot2)})
+d <- curada; upm <- as.numeric(crudo$UPM[match(d$id, crudo$id)])
+d$dpto <- ifelse(upm >= 1e7, substr(sprintf("%09.0f", upm), 1, 5), NA)
+cl <- fread("../data/raw/clima/nasa_power_climatologia.csv", colClasses = list(character = "dpto"))
+dp <- fread("../data/raw/clima/departamentos.csv", colClasses = list(character = "dpto"))
+m <- cl[mes != "ANN"]
+bio <- Reduce(function(a, b) merge(a, b, by = "dpto"), list(
+  m[variable == "T2M", .(temperatura = mean(valor), estac_temperatura = sd(valor)), dpto],
+  m[variable == "PRECTOTCORR", .(lluvia = mean(valor) * 365, estac_lluvia = 100 * sd(valor) / mean(valor)), dpto],
+  m[variable == "RH2M", .(humedad = mean(valor)), dpto], m[variable == "ALLSKY_SFC_SW_DWN", .(radiacion = mean(valor)), dpto],
+  unique(cl[, .(dpto, altura)]), dp[, .(dpto, lat, lon)]))
+BIO <- c("temperatura", "estac_temperatura", "lluvia", "estac_lluvia", "humedad", "radiacion", "altura")
+# cuatro zonas climáticas
+set.seed(2026)
+km <- kmeans(scale(as.matrix(bio[, ..BIO])), 4, nstart = 50)
+bio[, zona := factor(km$cluster, levels = order(km$centers[, "temperatura"]), labels = paste("zona", 1:4))]
+k <- merge(d[!is.na(d$dpto), ], bio, by = "dpto")
+k[, `:=`(w = peso / mean(peso), dpto = factor(dpto), ingreso = factor(IngHog_UC_QUINT_imp))]
+u <- unique(k[, c("dpto", BIO), with = FALSE])
+for (v in BIO) k[, (paste0(v, "_z")) := (get(v) - mean(u[[v]])) / sd(u[[v]])]
+cat("Chicos:", nrow(k), " departamentos:", nlevels(k$dpto))
+```
+
+## 1. Zonas climáticas
+
+```{r}
+z <- k[, .(chicos = .N, departamentos = uniqueN(dpto), exceso = 100 * weighted.mean(exceso, peso),
+           temperatura = mean(temperatura), lluvia = mean(lluvia), estac_lluvia = mean(estac_lluvia), altura = mean(altura),
+           regiones = paste(names(sort(table(as.character(region)), decreasing = TRUE))[1:2], collapse = ", ")), zona][order(zona)]
+base <- glmer(exceso ~ sexo * ns(edad, 3) + ingreso + (1 | dpto), k, family = binomial, nAGQ = 0)
+con_zona <- update(base, . ~ . + zona); con_region <- update(base, . ~ . + region)
+prueba <- data.table(agrupamiento = c("zonas climáticas", "regiones INDEC"), AIC_menos_base = c(AIC(con_zona), AIC(con_region)) - AIC(base),
+                     p = c(anova(base, con_zona)[2, "Pr(>Chisq)"], anova(base, con_region)[2, "Pr(>Chisq)"]))
+fwrite(z, "../outputs/t11_zonas.csv"); fwrite(prueba, "../outputs/t11_zonas_prueba.csv")
+knitr::kable(z, digits = 1); knitr::kable(prueba, digits = 4, caption = "AIC negativo: mejora sobre sexo, edad e ingreso")
+```
+
+## 2. Curvas e interacción entre temperatura y lluvia
+
+```{r}
+fo <- exceso ~ sexo + s(edad, by = sexo) + region + ingreso + s(dpto, bs = "re")
+g0 <- bam(fo, binomial, k, discrete = TRUE)
+g1 <- bam(update(fo, . ~ . + te(temperatura, estac_lluvia, k = c(4, 4))), binomial, k, discrete = TRUE, select = TRUE)
+g2 <- bam(update(fo, . ~ . + s(temperatura, k = 5) + s(estac_temperatura, k = 5) + s(lluvia, k = 5) + s(estac_lluvia, k = 5) + s(altura, k = 5)),
+          binomial, k, discrete = TRUE, select = TRUE)
+curv <- rbindlist(lapply(list(g1, g2), function(a) { x <- summary(a)$s.table; data.table(termino = rownames(x), gl = x[, "edf"], p = x[, "p-value"]) }))
+curv <- curv[!grepl("edad|dpto", termino)]
+fwrite(curv, "../outputs/t11_curvas.csv"); knitr::kable(curv, digits = 3)
+```
+
+## 3. Estructura espacial: ¿hay un mapa, y el clima lo explica?
+
+```{r}
+fe <- exceso ~ sexo + s(edad, by = sexo) + ingreso + s(lon, lat, k = 30) + s(dpto, bs = "re")
+e0 <- bam(fe, binomial, k, discrete = TRUE, select = TRUE)
+e1 <- bam(update(fe, . ~ . + s(temperatura, k = 5) + s(lluvia, k = 5) + s(estac_lluvia, k = 5) + s(altura, k = 5)), binomial, k, discrete = TRUE, select = TRUE)
+esp <- rbindlist(Map(function(a, n) { x <- summary(a)$s.table["s(lon,lat)", ]; data.table(modelo = n, gl_mapa = x["edf"], p_mapa = x["p-value"]) },
+                     list(e0, e1), c("solo mapa", "mapa y clima")))
+fwrite(esp, "../outputs/t11_espacial.csv"); knitr::kable(esp, digits = 4)
+```
+
+```{r}
+#| fig-width: 5
+#| fig-height: 7
+ref <- k[rep(1, nrow(u)), ]; pos <- bio[match(u$dpto, bio$dpto)]
+ref[, `:=`(lat = pos$lat, lon = pos$lon, dpto = factor(u$dpto, levels = levels(k$dpto)), edad = 10, ingreso = factor(3, levels = levels(k$ingreso)))]
+mapa <- data.table(lon = pos$lon, lat = pos$lat, riesgo = 100 * as.vector(predict(e0, ref, type = "response", exclude = "s(dpto)")),
+                   n = as.vector(table(k$dpto)[u$dpto]))
+fwrite(mapa, "../outputs/t11_mapa.csv")
+g <- ggplot(mapa, aes(lon, lat)) + mapa_arg() + geom_point(aes(fill = riesgo, size = n), shape = 21, colour = TINTA, stroke = .25) +
+  scale_fill_gradient(low = AZUL_BAJO, high = AZUL_ALTO) + scale_size_area(max_size = 5) + coord_quickmap(xlim = c(-74, -53), ylim = c(-56, -21)) +
+  labs(x = NULL, y = NULL, fill = "Exceso\nestimado (%)", size = "Chicos") + tema +
+  theme(axis.text = element_blank(), panel.grid.major = element_blank(), legend.position = "inside", legend.position.inside = c(.9, .25))
+ggsave("../outputs/f11_mapa.png", g, width = 6, height = 7.5, dpi = 150); g
+```
+
+## 4. ¿El clima pesa distinto según la edad o la actividad?
+
+Interacciones, con la hipótesis del trabajo en mente. Prueba de razón de verosimilitud contra el modelo sin interacción;
+Holm sobre todas las pruebas.
+
+```{r}
+k[, `:=`(sedentario_z = as.vector(scale(horas_sedentarias)), tiempo_libre_z = as.vector(scale(log1p(min_TL))))]
+CL <- c("temperatura", "estac_temperatura", "lluvia", "estac_lluvia")
+MOD <- c("grupo de edad" = "grupo", "horas sedentarias" = "sedentario_z", "actividad en tiempo libre" = "tiempo_libre_z")
+inter <- rbindlist(lapply(names(MOD), function(n) rbindlist(lapply(CL, function(v) {
+  mo <- MOD[[n]]; dd <- k[!is.na(get(mo))]
+  a <- glmer(as.formula(sprintf("exceso ~ sexo * ns(edad, 3) + region + ingreso + %s + %s_z + (1 | dpto)", mo, v)), dd, family = binomial, nAGQ = 0)
+  b <- update(a, as.formula(sprintf(". ~ . + %s:%s_z", mo, v)))
+  data.table(modifica = n, clima = v, n = nrow(dd), p = anova(a, b)[2, "Pr(>Chisq)"]) }))))
+inter[, p_holm := p.adjust(p, "holm")]
+fwrite(inter, "../outputs/t11_interacciones.csv"); knitr::kable(inter, digits = 3)
+por_edad <- rbindlist(lapply(levels(droplevels(factor(k$grupo))), function(gr) rbindlist(lapply(CL, function(v) {
+  a <- glmer(as.formula(sprintf("exceso ~ sexo + ns(edad, 2) + region + ingreso + %s_z + (1 | dpto)", v)), k[grupo == gr], family = binomial, nAGQ = 0)
+  co <- summary(a)$coefficients[paste0(v, "_z"), 1:2]
+  data.table(grupo = gr, clima = v, razon_odds = exp(co[1]), li = exp(co[1] - 1.96 * co[2]), ls = exp(co[1] + 1.96 * co[2])) }))))
+fwrite(por_edad, "../outputs/t11_por_edad.csv")
+```
+
+```{r}
+#| fig-width: 8
+#| fig-height: 4
+g <- ggplot(por_edad, aes(razon_odds, clima, colour = grupo)) + geom_vline(xintercept = 1, linetype = 2) +
+  geom_pointrange(aes(xmin = li, xmax = ls), position = position_dodge(width = .6)) + scale_x_log10() +
+  labs(x = "Razón de odds de exceso de peso por un desvío del clima", y = NULL, colour = "Edad") + tema
+ggsave("../outputs/f11_por_edad.png", g, width = 8, height = 4, dpi = 150); g
+```
+
+## 5. Como predictor: ¿suma todo junto?
+
+Las variables bioclimáticas, la posición y la zona climática, sumadas al cuestionario completo. Mismos pliegues por conglomerado.
+
+```{r}
+TODAS <- unlist(FAMILIAS, use.names = FALSE)
+x0 <- as.data.frame(k)[, TODAS]; x1 <- as.data.frame(k)[, c(TODAS, BIO, "lat", "lon", "zona")]
+f <- pliegues(k, 10)
+o0 <- cruzar(x0, k$exceso, k$w, f); o1 <- cruzar(x1, k$exceso, k$w, f)
+rw <- pesos_replicados(k, B = 300)
+pred <- rbindlist(lapply(colnames(o0), function(mo) { dif <- apply(rw, 2, function(w) auc_pond(k$exceso, o1[, mo], w) - auc_pond(k$exceso, o0[, mo], w))
+  data.table(modelo = mo, auc_sin = auc_pond(k$exceso, o0[, mo], k$peso), auc_con = auc_pond(k$exceso, o1[, mo], k$peso), li = quantile(dif, .025), ls = quantile(dif, .975)) }))
+fwrite(pred, "../outputs/t11_prediccion.csv"); knitr::kable(pred, digits = 3)
+```
+
+Lo que no se pudo tomar del antecedente: la regresión armónica para ubicar el mes de máxima prevalencia, porque la encuesta
+se relevó de septiembre a abril.

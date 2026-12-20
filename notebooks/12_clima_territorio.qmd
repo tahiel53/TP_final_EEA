@@ -1,0 +1,104 @@
+---
+title: "12 · Clima y territorio: contexto desfavorable y predicción de territorios"
+format: {html: {embed-resources: true}}
+execute: {warning: false, message: false}
+---
+
+Pregunta exploratoria del plan doctoral sobre clima y territorio: *la estructura espacial y las exposiciones socioambientales mejoran la caracterización y la
+predicción territorial del exceso de peso, con asociaciones más intensas en contextos socioeconómicamente desfavorables*.
+Acá se prueban las dos partes que faltaban, como piloto: un solo corte, solo ciudades grandes y solo clima.
+
+```{r}
+source("../R/curado_completo.R")
+suppressMessages({library(mgcv); library(lme4); library(splines); library(ggplot2)})
+d <- curada; upm <- as.numeric(crudo$UPM[match(d$id, crudo$id)])
+d$dpto <- ifelse(upm >= 1e7, substr(sprintf("%09.0f", upm), 1, 5), NA)
+cl <- fread("../data/raw/clima/nasa_power_climatologia.csv", colClasses = list(character = "dpto"))
+dp <- fread("../data/raw/clima/departamentos.csv", colClasses = list(character = "dpto"))
+m <- cl[mes != "ANN"]
+bio <- Reduce(function(a, b) merge(a, b, by = "dpto"), list(
+  m[variable == "T2M", .(temperatura = mean(valor), estac_temperatura = sd(valor)), dpto],
+  m[variable == "PRECTOTCORR", .(lluvia = mean(valor) * 365, estac_lluvia = 100 * sd(valor) / mean(valor)), dpto],
+  m[variable == "RH2M", .(humedad = mean(valor)), dpto], m[variable == "ALLSKY_SFC_SW_DWN", .(radiacion = mean(valor)), dpto],
+  unique(cl[, .(dpto, altura)]), dp[, .(dpto, lat, lon)]))
+BIO <- c("temperatura", "estac_temperatura", "lluvia", "estac_lluvia", "humedad", "radiacion", "altura")
+k <- merge(d[!is.na(d$dpto), ], bio, by = "dpto")
+k[, `:=`(ingreso = factor(IngHog_UC_QUINT_imp), bajo = as.integer(as.numeric(as.character(IngHog_UC_QUINT_imp)) <= 2))]
+stopifnot(!anyNA(k$bajo))
+u <- unique(k[, c("dpto", BIO), with = FALSE])
+for (v in BIO) k[, (paste0(v, "_z")) := (get(v) - mean(u[[v]])) / sd(u[[v]])]
+# contexto: porcentaje de chicos del departamento en los dos quintiles de menor ingreso
+ctx <- k[, .(pct_bajo = weighted.mean(bajo, peso)), dpto]
+ctx[, contexto_pobre := as.integer(pct_bajo > median(pct_bajo))]
+k <- merge(k, ctx, by = "dpto")
+cat("Chicos:", nrow(k), " con ingreso bajo:", sum(k$bajo), " departamentos en contexto desfavorable:", sum(ctx$contexto_pobre))
+```
+
+## ¿El clima pesa más en contextos desfavorables?
+
+Dos definiciones: el hogar (quintiles 1 y 2 de ingreso) y el departamento (mitad con más hogares de esos quintiles).
+Prueba de la interacción, con Holm sobre todas, y razón de odds en cada estrato.
+
+```{r}
+prueba <- function(mod, nombre, v) {
+  a <- glmer(as.formula(sprintf("exceso ~ sexo * ns(edad, 3) + region + %s + %s_z + (1 | dpto)", mod, v)), k, family = binomial, nAGQ = 0)
+  b <- update(a, as.formula(sprintf(". ~ . + %s:%s_z", mod, v)))
+  co <- fixef(b); V <- as.matrix(vcov(b)); i <- paste0(v, "_z"); j <- grep(":", names(co), value = TRUE); j <- j[grepl(mod, j) & grepl(i, j)]
+  una <- function(est, ee, estrato) data.table(contexto = nombre, clima = v, estrato = estrato, razon_odds = exp(est), li = exp(est - 1.96 * ee), ls = exp(est + 1.96 * ee))
+  list(p = data.table(contexto = nombre, clima = v, p = anova(a, b)[2, "Pr(>Chisq)"]),
+       or = rbind(una(co[i], sqrt(V[i, i]), "favorable"), una(co[i] + co[j], sqrt(V[i, i] + V[j, j] + 2 * V[i, j]), "desfavorable")))
+}
+res <- unlist(lapply(list(c("bajo", "hogar"), c("contexto_pobre", "departamento")), function(x) lapply(BIO, function(v) prueba(x[1], x[2], v))), recursive = FALSE)
+inter <- rbindlist(lapply(res, `[[`, "p")); inter[, p_holm := p.adjust(p, "holm")]
+estr <- rbindlist(lapply(res, `[[`, "or"))
+fwrite(inter, "../outputs/t12_interaccion_nse.csv"); fwrite(estr, "../outputs/t12_estratos.csv")
+knitr::kable(inter[order(p)], digits = 3)
+```
+
+```{r}
+#| fig-width: 10
+#| fig-height: 4.5
+g <- ggplot(estr, aes(razon_odds, clima, colour = estrato)) + geom_vline(xintercept = 1, linetype = 2) +
+  geom_pointrange(aes(xmin = li, xmax = ls), position = position_dodge(width = .5)) + facet_wrap(~contexto) + scale_x_log10() +
+  labs(x = "Razón de odds de exceso de peso por un desvío del clima", y = NULL, colour = "Contexto") + tema
+ggsave("../outputs/f12_nse.png", g, width = 10, height = 4.5, dpi = 150); g
+```
+
+## ¿Se predice mejor un departamento que el modelo no vio?
+
+Los departamentos se reparten en 10 grupos; se entrena con nueve y se predice la prevalencia de los departamentos del que
+queda afuera. Se repite con 10 repartos distintos. Se mide el error absoluto medio de la prevalencia, pesado por la
+cantidad de chicos.
+
+```{r}
+base <- "exceso ~ sexo + s(edad, by = sexo) + ingreso"
+CLIMA <- "+ s(temperatura, k = 4) + s(estac_temperatura, k = 4) + s(lluvia, k = 4) + s(estac_lluvia, k = 4) + s(humedad, k = 4) + s(radiacion, k = 4) + s(altura, k = 4)"
+MAPA <- "+ s(lon, lat, k = 20)"
+MOD <- c("sin territorio" = "", "región" = "+ region", "clima" = CLIMA, "mapa" = MAPA, "clima y mapa" = paste(CLIMA, MAPA))
+k[, w := peso / mean(peso)]
+deps <- ctx$dpto
+una_vuelta <- function(semilla) {
+  set.seed(semilla); g <- setNames(sample(rep(1:10, length.out = length(deps))), deps); f <- g[k$dpto]
+  P <- sapply(MOD, function(extra) { p <- numeric(nrow(k))
+    for (i in 1:10) { a <- bam(as.formula(paste(base, extra)), binomial, k[f != i], weights = w, discrete = TRUE, select = TRUE)
+      p[f == i] <- as.vector(predict(a, k[f == i], type = "response")) }
+    p })
+  dd <- cbind(k[, .(dpto, peso, exceso)], P)
+  dd[, c(list(n = .N, obs = weighted.mean(exceso, peso)), lapply(.SD, weighted.mean, w = peso)), dpto, .SDcols = names(MOD)]
+}
+vueltas <- rbindlist(lapply(1:10, una_vuelta))
+pd <- vueltas[, lapply(.SD, mean), dpto, .SDcols = c("n", "obs", names(MOD))]
+err <- function(i, mo) 100 * weighted.mean(abs(pd$obs[i] - pd[[mo]][i]), pd$n[i])
+set.seed(1); B <- replicate(2000, sample(nrow(pd), replace = TRUE))
+terr <- rbindlist(lapply(names(MOD), function(mo) { dif <- apply(B, 2, function(i) err(i, mo) - err(i, "sin territorio"))
+  data.table(modelo = mo, error = err(seq_len(nrow(pd)), mo), diferencia = err(seq_len(nrow(pd)), mo) - err(seq_len(nrow(pd)), "sin territorio"),
+             li = quantile(dif, .025), ls = quantile(dif, .975)) }))
+# cuánto error quedaría aun conociendo la prevalencia verdadera, por el tamaño de muestra de cada departamento
+p0 <- weighted.mean(pd$obs, pd$n)
+piso <- 100 * weighted.mean(sqrt(2 / pi * p0 * (1 - p0) / pd$n), pd$n)
+terr[, piso_muestral := piso]
+fwrite(terr, "../outputs/t12_territorial.csv"); knitr::kable(terr, digits = 2, caption = "Error en puntos porcentuales; diferencia contra «sin territorio»")
+```
+
+El piso muestral es una aproximación que no contempla el diseño (subestima el ruido): con unas decenas de chicos por
+departamento, buena parte del error no se puede reducir con mejores predictores.

@@ -1,0 +1,90 @@
+---
+title: "05 · Predicción conforme: ¿cuánta incertidumbre queda por persona?"
+format: {html: {embed-resources: true}}
+execute: {warning: false, message: false}
+---
+
+```{r}
+source("../R/funciones.R")
+d <- readRDS("../outputs/base_analitica.rds")
+vars <- c(BASE, unlist(BLOQUES, use.names = FALSE), "grupo")
+f <- formula_de("z", vars); alfa <- 0.10
+```
+
+Cinco formas de armar un intervalo del 90 % para el z-score de una persona nueva:
+
+1. **Lineal normal:** media ± 1,645 desvíos.
+2. **Lineal con desvío por edad:** igual, pero con un desvío residual distinto en cada grupo (el competidor paramétrico justo).
+2. **Conforme sobre residuos:** media ± cuantil del residuo absoluto en calibración.
+3. **CQR:** cuantiles 0,05 y 0,95 corregidos con la calibración (Romano et al., 2019).
+4. **CQR por grupo (Mondrian):** una corrección distinta para cada edad.
+
+Los conglomerados completos van a entrenamiento (50 %), calibración (25 %) o test (25 %).
+El cuantil conforme usa los pesos muestrales y el ajuste de muestra finita.
+
+```{r}
+q_conf <- function(E, w) {
+  n_ef <- sum(w)^2 / sum(w^2)                       # tamaño efectivo de Kish
+  cuantil_pond(E, w, min(1, ceiling((n_ef + 1) * (1 - alfa)) / n_ef))
+}
+una_particion <- function(s) {
+  set.seed(s)
+  u <- sample(unique(as.character(d$upm))); n <- length(u)
+  parte <- ifelse(as.character(d$upm) %in% u[1:floor(n / 2)], "tr",
+           ifelse(as.character(d$upm) %in% u[(floor(n / 2) + 1):floor(3 * n / 4)], "cal", "te"))
+  x <- as.data.frame(d); x$.w <- x$peso / mean(x$peso)
+  tr <- x[parte == "tr", ]; ca <- x[parte == "cal", ]; te <- x[parte == "te", ]
+  ml <- lm(f, tr, weights = .w)
+  s_res <- sqrt(weighted.mean(residuals(ml)^2, tr$.w))
+  lo <- suppressWarnings(rq(f, tau = alfa / 2, data = tr, weights = .w, method = "fn"))
+  hi <- suppressWarnings(rq(f, tau = 1 - alfa / 2, data = tr, weights = .w, method = "fn"))
+  mc <- predict(ml, ca); mt <- predict(ml, te)
+  s_g <- sapply(split(data.frame(e = residuals(ml), w = tr$.w), tr$grupo), function(g) sqrt(weighted.mean(g$e^2, g$w)))
+  sg <- s_g[as.character(te$grupo)]
+  lc <- predict(lo, ca); hc <- predict(hi, ca); lt <- predict(lo, te); ht <- predict(hi, te)
+  Qabs <- q_conf(abs(ca$z - mc), ca$peso)
+  E <- pmax(lc - ca$z, ca$z - hc)
+  Qcqr <- q_conf(E, ca$peso)
+  Qg <- sapply(levels(d$grupo), function(g) q_conf(E[ca$grupo == g], ca$peso[ca$grupo == g]))
+  qg <- Qg[as.character(te$grupo)]
+  L <- list("1 Lineal normal" = cbind(mt - qnorm(1 - alfa / 2) * s_res, mt + qnorm(1 - alfa / 2) * s_res),
+            "2 Lineal, desvío por edad" = cbind(mt - qnorm(1 - alfa / 2) * sg, mt + qnorm(1 - alfa / 2) * sg),
+            "3 Conforme residuos" = cbind(mt - Qabs, mt + Qabs),
+            "4 CQR" = cbind(lt - Qcqr, ht + Qcqr),
+            "5 CQR por grupo" = cbind(lt - qg, ht + qg))
+  rbindlist(lapply(names(L), function(m) {
+    I <- L[[m]]
+    x <- data.table(metodo = m, grupo = te$grupo, region = te$region, w = te$peso,
+                    cubre = te$z >= I[, 1] & te$z <= I[, 2], ancho = I[, 2] - I[, 1],
+                    abajo = te$z < I[, 1], arriba = te$z > I[, 2])
+    resumir <- function(by, etiqueta) x[, .(cob = weighted.mean(cubre, w), ancho = weighted.mean(ancho, w),
+      abajo = weighted.mean(abajo, w), arriba = weighted.mean(arriba, w)), by = c("metodo", by)][, corte := etiqueta]
+    rbind(resumir(character(), "total")[, nivel := "total"],
+          resumir("grupo", "grupo")[, nivel := as.character(grupo)][, grupo := NULL],
+          resumir("region", "region")[, nivel := as.character(region)][, region := NULL])
+  }))[, particion := s]
+}
+r <- rbindlist(lapply(1:100, una_particion))
+tab <- r[, .(cobertura = mean(cob), desvio_cob = sd(cob), ancho = mean(ancho),
+             fuera_abajo = mean(abajo), fuera_arriba = mean(arriba)), keyby = .(corte, nivel, metodo)]
+fwrite(tab, "../outputs/t05_conforme.csv")
+knitr::kable(tab[corte == "total"], digits = 3)
+knitr::kable(tab[corte == "grupo"], digits = 3)
+```
+
+## Desvío respecto del 90 % por subgrupo
+
+```{r}
+h3 <- tab[corte != "total", .(desvio_medio = mean(abs(cobertura - 0.9)), peor = max(abs(cobertura - 0.9))), keyby = .(corte, metodo)]
+fwrite(h3, "../outputs/t05_h3.csv"); knitr::kable(h3, digits = 4)
+```
+
+```{r}
+#| fig-width: 10
+#| fig-height: 4.8
+g <- ggplot(tab[corte != "total"], aes(factor(nivel, c(EDADES, "GBA", "Centro", "Cuyo", "NEA", "NOA", "Patagonia")), cobertura, colour = metodo)) +
+  geom_hline(yintercept = .9, linetype = 2) +
+  geom_pointrange(aes(ymin = cobertura - desvio_cob, ymax = cobertura + desvio_cob), position = position_dodge(width = .7), size = .3) +
+  facet_grid(~corte, scales = "free_x", space = "free_x") + labs(x = NULL, y = "Cobertura empírica", colour = NULL) + tema
+ggsave("../outputs/f05_cobertura.png", g, width = 10, height = 4.8, dpi = 150); g
+```

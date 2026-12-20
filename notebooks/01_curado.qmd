@@ -1,0 +1,66 @@
+---
+title: "01 · De los microdatos a la base analítica"
+format: {html: {embed-resources: true}}
+execute: {warning: false, message: false}
+---
+
+Fuente: ENNyS 2 (2018-2019), Ministerio de Salud. El z-score de IMC para edad (`ZIMCE`) viene calculado en la base oficial
+(OMS 2006 hasta los 59 meses, referencia OMS 2007 desde los 5 años) junto con las alertas de `anthro` / `anthroplus`.
+
+```{r}
+source("../R/funciones.R")
+crudo <- cargar_ennys()
+res <- curar(crudo)
+d <- res$datos
+dir.create("../outputs", showWarnings = FALSE)
+saveRDS(d, "../outputs/base_analitica.rds")
+fwrite(res$flujo, "../outputs/t00_flujo.csv")
+knitr::kable(res$flujo, caption = "Flujo de casos")
+```
+
+## ¿Reproducimos lo publicado?
+
+El informe oficial da 13,6 % de exceso de peso en menores de 5 años y 41,1 % entre 5 y 17.
+
+```{r}
+x <- crudo[Edadm < 216 & is.na(Alerta_IMC) & !is.na(ZIMCE)]
+control <- x[, .(prevalencia = 100 * weighted.mean(ifelse(Edadm < 60, ZIMCE > 2, ZIMCE > 1), F_STG_calib), n = .N),
+             by = .(edad = ifelse(Edadm < 60, "0-4", "5-17"))]
+knitr::kable(control, digits = 1)
+```
+
+## Descripción ponderada por grupo etario
+
+```{r}
+rw <- pesos_replicados(d, B = 300)
+prev <- function(w) d[, .(p = 100 * weighted.mean(exceso, w[.I]), z = weighted.mean(z, w[.I])), keyby = grupo]
+base <- prev(d$peso)
+reps <- lapply(seq_len(ncol(rw)), function(b) prev(rw[, b]))
+P <- sapply(reps, `[[`, "p"); Z <- sapply(reps, `[[`, "z")
+tab <- data.table(grupo = base$grupo, n = d[, .N, keyby = grupo]$N,
+  exceso = base$p, li = apply(P, 1, quantile, .025), ls = apply(P, 1, quantile, .975),
+  z_medio = base$z, ee_z = apply(Z, 1, sd))
+fwrite(tab, "../outputs/t01_prevalencia.csv")
+knitr::kable(tab, digits = 2, caption = "Exceso de peso (%) con IC 95 % por bootstrap del diseño")
+```
+
+```{r}
+#| fig-width: 8
+#| fig-height: 4.5
+g <- ggplot(d, aes(z, weight = peso, colour = grupo)) +
+  geom_density(linewidth = .8, adjust = 1.3) +
+  stat_function(fun = dnorm, inherit.aes = FALSE, linetype = 2, colour = "grey40") +
+  labs(x = "z-score de IMC para edad", y = "Densidad ponderada", colour = "Edad",
+       subtitle = "La línea punteada es la referencia OMS (normal estándar)") + tema
+ggsave("../outputs/f01_densidad.png", g, width = 8, height = 4.5, dpi = 150); g
+```
+
+Cuantiles ponderados: la distribución no está solo corrida, también está estirada hacia arriba.
+
+```{r}
+taus <- c(.1, .25, .5, .75, .9)
+q <- d[, as.list(setNames(sapply(taus, function(t) cuantil_pond(z, peso, t)), paste0("p", taus * 100))), keyby = grupo]
+ref <- as.data.table(as.list(setNames(qnorm(taus), paste0("p", taus * 100))))
+q <- rbind(q, cbind(grupo = "Referencia OMS", ref))
+fwrite(q, "../outputs/t01_cuantiles.csv"); knitr::kable(q, digits = 2)
+```

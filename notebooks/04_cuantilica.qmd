@@ -1,0 +1,102 @@
+---
+title: "04 · Regresión por cuantiles: ¿los determinantes actúan igual en la cola alta?"
+format: {html: {embed-resources: true}}
+execute: {warning: false, message: false}
+---
+
+```{r}
+source("../R/funciones.R")
+d <- readRDS("../outputs/base_analitica.rds")
+B <- 300; rw <- pesos_replicados(d, B)
+vars <- c(BASE, unlist(BLOQUES, use.names = FALSE))
+taus <- c(.1, .25, .5, .75, .9)
+```
+
+## Coeficientes según el cuantil y la edad
+
+```{r}
+ajustar_rq <- function(i, w, tau) {
+  x <- as.data.frame(d[i]); wi <- w[i]; x <- x[wi > 0, ]; wi <- wi[wi > 0]
+  x$.w <- wi / mean(wi)
+  coef(suppressWarnings(rq(formula_de("z", vars), tau = tau, data = x, weights = .w, method = "fn")))
+}
+combos <- CJ(grupo = levels(d$grupo), tau = taus, sorted = FALSE)
+salida <- lapply(seq_len(nrow(combos)), function(j) {
+  i <- which(d$grupo == combos$grupo[j]); tau <- combos$tau[j]
+  est <- ajustar_rq(i, d$peso, tau)
+  reps <- apply(rw, 2, function(w) ajustar_rq(i, w, tau))
+  list(tabla = resumen_boot(est, reps)[, `:=`(grupo = combos$grupo[j], tau = tau)], est = est, reps = reps)
+})
+coefs <- rbindlist(lapply(salida, `[[`, "tabla"))
+fwrite(coefs, "../outputs/t04_coeficientes.csv")
+```
+
+```{r}
+#| fig-width: 10
+#| fig-height: 8
+clave <- c("quintilQ1", "eduSec. incompleto", "coberturaSolo pública", "sedentario3 h o más",
+           "activoInsuficiente", "bebidasSi", "suenoInsuficiente", "sexovarón")
+g <- ggplot(coefs[termino %in% clave], aes(tau, est, colour = grupo, fill = grupo)) +
+  geom_hline(yintercept = 0, linetype = 2, colour = "grey50") +
+  geom_ribbon(aes(ymin = li, ymax = ls), alpha = .12, colour = NA) + geom_line() + geom_point() +
+  facet_wrap(~termino, ncol = 2, scales = "free_y") +
+  labs(x = expression(tau), y = "Diferencia en z-score", colour = "Edad", fill = "Edad") + tema +
+  scale_colour_discrete(limits = EDADES) + scale_fill_discrete(limits = EDADES)
+ggsave("../outputs/f04_coef_tau.png", g, width = 10, height = 8, dpi = 150); g
+```
+
+## Cola alta contra mediana
+
+Diferencia β(0,90) − β(0,50), con intervalo bootstrap sobre las mismas réplicas.
+
+```{r}
+dif <- rbindlist(lapply(levels(d$grupo), function(g) {
+  a <- salida[[which(combos$grupo == g & combos$tau == .9)]]
+  m <- salida[[which(combos$grupo == g & combos$tau == .5)]]
+  resumen_boot(a$est - m$est, a$reps - m$reps)[, grupo := g]
+}))
+dif <- dif[!termino %in% c("(Intercept)", "edad")]
+fwrite(dif, "../outputs/t04_cola_vs_mediana.csv")
+knitr::kable(dif[termino %in% clave | li > 0 | ls < 0], digits = 3)
+```
+
+## Aporte de cada bloque según la edad
+
+Aumento de la pérdida *pinball* fuera de muestra al quitar un bloque (10 pliegues por conglomerado).
+
+```{r}
+f <- pliegues(d, 10)
+modelos <- c(list(completo = vars), lapply(BLOQUES, function(b) setdiff(vars, b)), list(solo_base = BASE))
+perdidas <- list()
+for (tau in c(.5, .9)) for (g in levels(d$grupo)) {
+  i <- which(d$grupo == g); x <- as.data.frame(d[i]); fi <- f[i]
+  x$.w <- x$peso / mean(x$peso)
+  L <- sapply(modelos, function(v) {
+    q <- numeric(nrow(x))
+    for (k in 1:10) {
+      fit <- suppressWarnings(rq(formula_de("z", v), tau = tau, data = x[fi != k, ], weights = .w, method = "fn"))
+      q[fi == k] <- predict(fit, x[fi == k, ])
+    }
+    pinball(x$z, q, tau)
+  })
+  perdidas[[paste(g, tau)]] <- list(L = L, i = i, grupo = g, tau = tau)
+}
+delta <- function(p, w) { m <- colSums(p$L * w[p$i]) / sum(w[p$i]); 100 * (m[-1] - m[1]) / m[1] }
+imp <- rbindlist(lapply(perdidas, function(p) {
+  est <- delta(p, d$peso); reps <- apply(rw, 2, function(w) delta(p, w))
+  resumen_boot(est, reps)[, `:=`(grupo = p$grupo, tau = p$tau)]
+}))
+fwrite(imp, "../outputs/t04_importancia.csv")
+knitr::kable(imp, digits = 2, caption = "Aumento % de la pérdida al quitar el bloque (positivo = el bloque aporta)")
+```
+
+```{r}
+#| fig-width: 9
+#| fig-height: 4.5
+g <- ggplot(imp[termino != "solo_base"], aes(termino, est, colour = grupo)) +
+  geom_hline(yintercept = 0, linetype = 2, colour = "grey50") +
+  geom_pointrange(aes(ymin = li, ymax = ls), position = position_dodge(width = .6)) +
+  facet_wrap(~tau, labeller = label_both) +
+  labs(x = NULL, y = "Δ pérdida pinball (%)", colour = "Edad") + scale_colour_discrete(limits = EDADES) + tema + theme(axis.text.x = element_text(angle = 25, hjust = 1))
+ggsave("../outputs/f04_importancia.png", g, width = 9, height = 4.5, dpi = 150); g
+```

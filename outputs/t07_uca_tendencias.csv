@@ -1,0 +1,169 @@
+anio,nse,variable,p
+2017,Medio Alto,pantalla,64.2113586071066
+2017,Medio Bajo,pantalla,61.0812293665465
+2017,Muy Bajo,pantalla,63.8764316275821
+2017,Bajo,pantalla,68.0091239404771
+2018,Medio Alto,pantalla,59.963684272153
+2018,Medio Bajo,pantalla,60.4825912465288
+2018,Muy Bajo,pantalla,55.3189615622843
+2018,Bajo,pantalla,56.4680533938928
+2019,Medio Alto,pantalla,60.2407782342052
+2019,Bajo,pantalla,58.6510148987707
+2019,Medio Bajo,pantalla,63.6009982028798
+2019,Muy Bajo,pantalla,57.6889795513093
+2020,Medio Alto,pantalla,81.0673463769627
+2020,Bajo,pantalla,71.7529920372509
+2020,Muy Bajo,pantalla,53.4593400183666
+2020,Medio Bajo,pantalla,76.2641469170312
+2021,Medio Alto,pantalla,72.7728979930397
+2021,Medio Bajo,pantalla,77.0282008138585
+2021,Muy Bajo,pantalla,55.6633365451915
+2021,Bajo,pantalla,58.0040296636115
+2022,Medio Bajo,pantalla,71.8936004642014
+2022,Bajo,pantalla,66.6178092150011
+2022,Muy Bajo,pantalla,66.042528771155
+2022,Medio Alto,pantalla,71.618977791582
+2023,Muy Bajo,pantalla,67.6766360124475
+2023,Medio Alto,pantalla,71.6631192721135
+2023,Medio Bajo,pantalla,75.5413034650431
+2023,Bajo,pantalla,66.6598644661618
+2017,Medio Alto,sin_deporte,38.0385525017221
+2017,Medio Bajo,sin_deporte,54.8539178819262
+2017,Muy Bajo,sin_deporte,73.3276696727996
+2017,Bajo,sin_deporte,71.5445538422381
+2018,Medio Alto,sin_deporte,40.8487680665069
+2018,Medio Bajo,sin_deporte,56.831979099468
+2018,Muy Bajo,sin_deporte,71.2169196149057
+2018,Bajo,sin_deporte,66.3056755647549
+2019,Medio Alto,sin_deporte,39.2708693765118
+2019,Bajo,sin_deporte,68.4959767800565
+2019,Medio Bajo,sin_deporte,56.2200471052056
+2019,Muy Bajo,sin_deporte,74.2860708981256
+2020,Medio Alto,sin_deporte,64.0675808259987
+2020,Bajo,sin_deporte,75.7325749480188
+2020,Muy Bajo,sin_deporte,78.0782326554041
+2020,Medio Bajo,sin_deporte,64.6505959896438
+2021,Medio Alto,sin_deporte,47.3718939251387
+2021,Medio Bajo,sin_deporte,56.6677340168604
+2021,Muy Bajo,sin_deporte,74.2789761048252
+2021,Bajo,sin_deporte,59.6440801571172
+2022,Medio Bajo,sin_deporte,51.9635831247696
+2022,Bajo,sin_deporte,63.1514484333282
+2022,Muy Bajo,sin_deporte,66.8265390628224
+2022,Medio Alto,sin_deporte,35.5852827303719
+2023,Muy Bajo,sin_deporte,68.8248283533568
+2023,Medio Alto,sin_deporte,27.3082744053312
+2023,Medio Bajo,sin_deporte,51.2181569517014
+2023,Bajo,sin_deporte,55.9978049455593
+2017,Medio Alto,inseg_alim,2.18576747973003
+2017,Medio Bajo,inseg_alim,11.0149516161695
+2017,Muy Bajo,inseg_alim,46.0380343788344
+2017,Bajo,inseg_alim,33.1151531080447
+2018,Medio Alto,inseg_alim,3.84653894773592
+2018,Medio Bajo,inseg_alim,12.9580424742838
+2018,Muy Bajo,inseg_alim,58.091955855007
+2018,Bajo,inseg_alim,38.0602098440142
+2019,Medio Alto,inseg_alim,5.75373939607705
+2019,Bajo,inseg_alim,37.1909805035532
+2019,Medio Bajo,inseg_alim,20.3087516455095
+2019,Muy Bajo,inseg_alim,60.5253134903522
+2020,Medio Alto,inseg_alim,6.62046252494875
+2020,Bajo,inseg_alim,55.5058204332471
+2020,Muy Bajo,inseg_alim,70.3480882533668
+2020,Medio Bajo,inseg_alim,23.5686554077504
+2021,Medio Alto,inseg_alim,4.01307645599116
+2021,Medio Bajo,inseg_alim,18.3411551524552
+2021,Muy Bajo,inseg_alim,63.5638920329952
+2021,Bajo,inseg_alim,46.3570336535053
+2022,Medio Bajo,inseg_alim,17.608678971335
+2022,Bajo,inseg_alim,41.6451804887487
+2022,Muy Bajo,inseg_alim,63.5706172011704
+2022,Medio Alto,inseg_alim,3.80660133958528
+2023,Muy Bajo,inseg_alim,71.5930078561493
+2023,Medio Alto,inseg_alim,4.22332820575597
+2023,Medio Bajo,inseg_alim,20.8389228993242
+2023,Bajo,inseg_alim,41.9150527439007
+2017,Medio Alto,sin_cobertura,12.7559054150288
+2017,Medio Bajo,sin_cobertura,41.3746765964844
+2017,Muy Bajo,sin_cobertura,78.8813156906447
+2017,Bajo,sin_cobertura,64.3624511828572
+2018,Medio Alto,sin_cobertura,14.0889013025637
+2018,Medio Bajo,sin_cobertura,44.4545574898707
+2018,Muy Bajo,sin_cobertura,84.7893458217722
+2018,Bajo,sin_cobertura,70.521762430854
+2019,Medio Alto,sin_cobertura,16.7356263706408
+2019,Bajo,sin_cobertura,70.4628235299643
+2019,Medio Bajo,sin_cobertura,43.1069916218952
+2019,Muy Bajo,sin_cobertura,89.139276459667
+2020,Medio Alto,sin_cobertura,14.6064084754139
+2020,Bajo,sin_cobertura,79.2115881006829
+2020,Muy Bajo,sin_cobertura,93.847941725496
+2020,Medio Bajo,sin_cobertura,50.6525318236848
+2021,Medio Alto,sin_cobertura,15.4770207246908
+2021,Medio Bajo,sin_cobertura,52.2333103162188
+2021,Muy Bajo,sin_cobertura,91.8879110195072
+2021,Bajo,sin_cobertura,77.5703467497165
+2022,Medio Bajo,sin_cobertura,49.0078470924019
+2022,Bajo,sin_cobertura,76.4533388321586
+2022,Muy Bajo,sin_cobertura,90.3977448757226
+2022,Medio Alto,sin_cobertura,10.978427058512
+2023,Muy Bajo,sin_cobertura,89.5916579344957
+2023,Medio Alto,sin_cobertura,9.01737838439758
+2023,Medio Bajo,sin_cobertura,49.7357917511268
+2023,Bajo,sin_cobertura,68.224131280472
+2017,Medio Alto,hacinamiento,0.705951600633709
+2017,Medio Bajo,hacinamiento,8.6316540029514
+2017,Muy Bajo,hacinamiento,36.6344103347818
+2017,Bajo,hacinamiento,33.4566419950368
+2018,Medio Alto,hacinamiento,2.18741939331986
+2018,Medio Bajo,hacinamiento,12.771401097501
+2018,Muy Bajo,hacinamiento,40.6942223651317
+2018,Bajo,hacinamiento,22.0679164930975
+2019,Medio Alto,hacinamiento,2.91396605357468
+2019,Bajo,hacinamiento,25.5033361946511
+2019,Medio Bajo,hacinamiento,9.78514977270629
+2019,Muy Bajo,hacinamiento,43.9828921265956
+2020,Medio Alto,hacinamiento,1.70004533035407
+2020,Bajo,hacinamiento,27.177104903604
+2020,Muy Bajo,hacinamiento,38.3039695352408
+2020,Medio Bajo,hacinamiento,17.6629425290897
+2021,Medio Alto,hacinamiento,3.81908200782958
+2021,Medio Bajo,hacinamiento,8.16376987299197
+2021,Muy Bajo,hacinamiento,37.0617225902257
+2021,Bajo,hacinamiento,30.6640677363144
+2022,Medio Bajo,hacinamiento,12.6645712271368
+2022,Bajo,hacinamiento,22.0273511522247
+2022,Muy Bajo,hacinamiento,34.626001938103
+2022,Medio Alto,hacinamiento,0.905237006293856
+2023,Muy Bajo,hacinamiento,30.1459022869876
+2023,Medio Alto,hacinamiento,1.03945570622792
+2023,Medio Bajo,hacinamiento,11.9529770926624
+2023,Bajo,hacinamiento,13.8697092993818
+2017,Medio Alto,saneamiento,15.3296224626646
+2017,Medio Bajo,saneamiento,42.0349503197178
+2017,Muy Bajo,saneamiento,68.2050136396244
+2017,Bajo,saneamiento,53.4815687050884
+2018,Medio Alto,saneamiento,16.0211553619762
+2018,Medio Bajo,saneamiento,31.5992380013421
+2018,Muy Bajo,saneamiento,65.336399930302
+2018,Bajo,saneamiento,47.8381237953506
+2019,Medio Alto,saneamiento,14.3858962063662
+2019,Bajo,saneamiento,44.9292578701513
+2019,Medio Bajo,saneamiento,29.7291645382487
+2019,Muy Bajo,saneamiento,63.4204697075025
+2020,Medio Alto,saneamiento,9.93808014518356
+2020,Bajo,saneamiento,45.6948116282486
+2020,Muy Bajo,saneamiento,75.9762648732646
+2020,Medio Bajo,saneamiento,27.9927307857431
+2021,Medio Alto,saneamiento,12.0106546484361
+2021,Medio Bajo,saneamiento,24.1085307635604
+2021,Muy Bajo,saneamiento,67.7937144540215
+2021,Bajo,saneamiento,48.3172845577947
+2022,Medio Bajo,saneamiento,33.2034753720038
+2022,Bajo,saneamiento,47.3738991168707
+2022,Muy Bajo,saneamiento,55.8431129012878
+2022,Medio Alto,saneamiento,12.5016967136619
+2023,Muy Bajo,saneamiento,65.7790641344486
+2023,Medio Alto,saneamiento,14.2391037532419
+2023,Medio Bajo,saneamiento,34.2541600587614
+2023,Bajo,saneamiento,37.8849051070206

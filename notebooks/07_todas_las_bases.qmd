@@ -1,0 +1,193 @@
+---
+title: "07 · Las otras bases: alimentos (ENNyS 2), EMSE y EDSA-UCA"
+format: {html: {embed-resources: true}}
+execute: {warning: false, message: false}
+---
+
+Ninguna de las tres se puede pegar sin más a la encuesta. Cada una entra donde sus datos lo permiten:
+
+| Base | Unidad | Qué tiene | Para qué se usa |
+|---|---|---|---|
+| ENNyS 2, alimentos | mismo chico | gramos consumidos el día anterior | sumar predictores |
+| EMSE 2018 | otros adolescentes | hábitos, peso y talla declarados | validación externa |
+| EDSA-UCA 2017-2023 | otros chicos | contexto social, sin peso ni talla | contexto y transporte del modelo |
+
+```{r}
+source("../R/curado_completo.R"); source("../R/modelado.R")
+suppressMessages({library(haven); library(splines); library(ggplot2)})
+d <- curada; d$w <- d$peso / mean(d$peso)
+auc <- function(y, p, w) auc_pond(y, p, w)
+```
+
+## 1. Recordatorio de 24 horas
+
+```{r}
+al <- fread("../data/raw/ennys2_alimentos/Base_Alimentos_Bebidas_Suplementos.csv")[nro_R24H == 1]
+alim <- grep("^[A-RTVYZ][0-9]{3}$", names(al), value = TRUE)
+sal <- c("O026", "O050", "O033", "O027", "O031", "O032")
+edul <- c("D083", "D084", "D085", "D071", "D086", "D093", "D094", "D092", "D091", "D088", "D089", "D072", "D090", "D087")
+alim <- setdiff(alim, c(sal, edul, grep("^R", alim, value = TRUE)))
+grupos <- c(A = "cereales_panes_pastas", B = "bebidas_agua", C = "carnes", D = "dulces", F = "frutas", G = "grasas_y_cremas",
+            H = "huevo", L = "leche", O = "otros", P = "pescado", Q = "quesos", V = "verduras", Y = "yogur_postres", Z = "aceites_semillas")
+letra <- substr(alim, 1, 1)
+G <- sapply(names(grupos), function(g) rowSums(al[, .SD, .SDcols = alim[letra == g]], na.rm = TRUE))
+colnames(G) <- paste0("g_", grupos)
+G <- data.table(miembro_id = al$miembro_id, G, n_alimentos = rowSums(al[, .SD, .SDcols = alim] > 0, na.rm = TRUE),
+                dia = factor(al$dia_anterior))
+G <- unique(G, by = "miembro_id")
+llave <- unique(crudo[, .(id, miembro_id)])
+m <- llave[d[, .(id)], on = "id"]
+rec <- G[m, on = "miembro_id"][, !c("miembro_id", "id")]
+cat("Chicos con recordatorio:", sum(!is.na(rec$n_alimentos)), "de", nrow(d), "\n")
+
+TODAS <- unlist(FAMILIAS, use.names = FALSE)
+f <- pliegues(d, 10)
+x0 <- as.data.frame(d)[, TODAS]
+oof0 <- cruzar(x0, d$exceso, d$w, f)
+oof1 <- cruzar(cbind(x0, as.data.frame(rec)), d$exceso, d$w, f)
+rw <- pesos_replicados(d, B = 300)
+r1 <- rbindlist(lapply(colnames(oof0), function(mo) {
+  dif <- apply(rw, 2, function(w) auc(d$exceso, oof1[, mo], w) - auc(d$exceso, oof0[, mo], w))
+  data.table(modelo = mo, auc_cuestionario = auc(d$exceso, oof0[, mo], d$peso), auc_con_recordatorio = auc(d$exceso, oof1[, mo], d$peso),
+             diferencia = auc(d$exceso, oof1[, mo], d$peso) - auc(d$exceso, oof0[, mo], d$peso), li = quantile(dif, .025), ls = quantile(dif, .975))
+}))
+fwrite(r1, "../outputs/t07_recordatorio.csv"); knitr::kable(r1, digits = 3)
+```
+
+Cuidado al leerlo: un chico con exceso de peso puede comer distinto **a causa** del peso, o declarar menos.
+
+## 2. EMSE: validación externa en adolescentes
+
+```{r}
+e <- fread("../data/raw/emse/EMSE_DatosAbiertos.csv")[q1 %in% 3:7 & !is.na(q2) & !is.na(qnowtg)]
+em <- e[, .(sexo_fem = as.numeric(q2 == 2), edad = q1 + 10, fruta_diaria = as.numeric(q61 >= 4), verdura_diaria = as.numeric(q62 >= 4),
+            gaseosa_diaria = as.numeric(q63 >= 4), snacks_semanal = as.numeric(q64 >= 2), sedentario_3h = as.numeric(q52 >= 3),
+            padres_secundario = { a <- fifelse(q59 == 7, NA_integer_, q59); b <- fifelse(q60 == 7, NA_integer_, q60); as.numeric(pmax(a, b, na.rm = TRUE) >= 4) })]
+em_meta <- e[, .(exceso = as.integer(qnowtg == 1), peso = weight, estrato = factor(stratum), upm = interaction(stratum, psu, drop = TRUE))]
+ad <- d$edad >= 13
+en <- d[ad, .(sexo_fem = as.numeric(sexo == levels(d$sexo)[grep("^F|muj|^2", levels(d$sexo), ignore.case = TRUE)][1]), edad = floor(edad),
+              fruta_diaria = as.numeric(frec_fruta >= 7), verdura_diaria = as.numeric(frec_verdura >= 7),
+              gaseosa_diaria = as.numeric(frec_bebidas_azuc >= 7), snacks_semanal = as.numeric(frec_copetin >= 1),
+              sedentario_3h = as.numeric(horas_sedentarias >= 3), padres_secundario = as.numeric(grepl("completo o", Nivel_educacion_total)))]
+en_meta <- d[ad, .(exceso, peso, estrato, upm)]
+comp <- data.table(variable = names(em), `ENNyS 2` = sapply(en, function(v) weighted.mean(v, en_meta$peso, na.rm = TRUE)),
+                   EMSE = sapply(em, function(v) weighted.mean(v, em_meta$peso, na.rm = TRUE)))
+comp <- rbind(comp, data.table(variable = "exceso de peso", `ENNyS 2` = weighted.mean(en_meta$exceso, en_meta$peso), EMSE = weighted.mean(em_meta$exceso, em_meta$peso)))
+fwrite(comp, "../outputs/t07_comparabilidad_emse.csv"); knitr::kable(comp, digits = 3, caption = "Mismas variables, dos encuestas")
+```
+
+```{r}
+ajusta <- function(x, m) glm(m$exceso ~ sexo_fem * ns(edad, 2) + ., data = x, family = quasibinomial, weights = m$peso / mean(m$peso))
+rellena <- function(x) { x <- as.data.frame(x); for (v in names(x)) x[[v]][is.na(x[[v]])] <- median(x[[v]], na.rm = TRUE); x }
+en2 <- rellena(en); em2 <- rellena(em)
+dentro <- function(x, m, k = 10) { f <- pliegues(m, k); p <- numeric(nrow(x))
+  for (i in 1:k) { tr <- f != i; a <- ajusta(x[tr, ], m[tr]); p[!tr] <- predict(a, x[!tr, ], type = "response") }; p }
+casos <- list(list("ENNyS 2", "ENNyS 2", dentro(en2, en_meta), en_meta),
+              list("ENNyS 2", "EMSE", predict(ajusta(en2, en_meta), em2, type = "response"), em_meta),
+              list("EMSE", "EMSE", dentro(em2, em_meta), em_meta),
+              list("EMSE", "ENNyS 2", predict(ajusta(em2, em_meta), en2, type = "response"), en_meta))
+r2 <- rbindlist(lapply(casos, function(z) { m <- z[[4]]; p <- z[[3]]; W <- pesos_replicados(m, B = 200)
+  a <- apply(W, 2, function(w) auc(m$exceso, p, w))
+  data.table(entrena = z[[1]], evalua = z[[2]], n = nrow(m), auc = auc(m$exceso, p, m$peso), li = quantile(a, .025), ls = quantile(a, .975),
+             predicho = weighted.mean(p, m$peso), observado = weighted.mean(m$exceso, m$peso)) }))
+fwrite(r2, "../outputs/t07_externa.csv"); knitr::kable(r2, digits = 3)
+```
+
+### ¿Cuál es el techo con 36.000 adolescentes y todo el cuestionario de la EMSE?
+
+```{r}
+qs <- setdiff(grep("^q[0-9]+$", names(e), value = TRUE), c("q4", "q5"))
+ancho <- as.data.frame(e[, ..qs]); ancho <- ancho[, sapply(ancho, function(v) uniqueN(v, na.rm = TRUE) > 1)]
+fe <- pliegues(em_meta, 10); we <- em_meta$peso / mean(em_meta$peso)
+oe <- cruzar(ancho, em_meta$exceso, we, fe)
+W <- pesos_replicados(em_meta, B = 200)
+r3 <- rbindlist(lapply(colnames(oe), function(mo) { a <- apply(W, 2, function(w) auc(em_meta$exceso, oe[, mo], w))
+  data.table(modelo = mo, n = nrow(ancho), variables = ncol(ancho), auc = auc(em_meta$exceso, oe[, mo], em_meta$peso), li = quantile(a, .025), ls = quantile(a, .975)) }))
+fwrite(r3, "../outputs/t07_techo_emse.csv"); knitr::kable(r3, digits = 3)
+```
+
+## 3. EDSA-UCA: contexto y transporte
+
+```{r}
+u <- read_sav("../data/raw/uca/x/Indicadores_Encuesta_Infancia_2017-2023.sav")
+txt <- function(v) as.character(as_factor(u[[v]]))
+deficit <- function(v) { t <- txt(v); fifelse(grepl("^Con|^S[ií]$|^Recibe|Pobre|Indigent|Sin cobertura|^No tiene", t), 1,
+                                             fifelse(grepl("^Sin |^No$|^No recibe|No pobre|No indigent|^Tiene|^Con cobertura", t), 0, NA_real_)) }
+regiones <- c(CABA = "GBA", "Conurbano norte" = "GBA", "Conurbano oeste" = "GBA", "Conurbano sur" = "GBA",
+  "Córdoba" = "Centro", Rosario = "Centro", "Mar del Plata" = "Centro", "Paraná" = "Centro", "Zárate" = "Centro",
+  Mendoza = "Cuyo", "San Juan" = "Cuyo", "San Rafael" = "Cuyo", "Tucumán" = "NOA", Salta = "NOA", "La Rioja" = "NOA",
+  Resistencia = "NEA", Goya = "NEA", "Neuquén" = "Patagonia", "Comodoro Rivadavia" = "Patagonia", "Tierra del Fuego" = "Patagonia")
+ud <- data.table(anio = 2001 + as.integer(substr(as.character(u$ENCUESTA), 1, 2)), edad = as.numeric(u$EDAD),
+  sexo_fem = as.numeric(grepl("^Muj|^Fem|Niña", txt("SEXO"))), region = unname(regiones[txt("LOCALIDAD")]), peso = as.numeric(u$PON_TOT),
+  nse = as_factor(u$NES_PUNTUAL), sin_cobertura = deficit("def_coberturasalud"), hacinamiento = deficit("def_hacinamiento"),
+  saneamiento = deficit("def_saneamiento"), pantalla = deficit("comp_sedentario"), sin_deporte = deficit("def_actfisica"),
+  transferencia = deficit("transferencias_nc"), inseg_alim = deficit("IA_T"), pobreza = deficit("pob_ingresos"))[edad %between% c(5, 17)]
+stopifnot(!anyNA(ud$region), nrow(read_sav("../data/raw/uca/x/Bases/Base infancia 2019.sav")) == sum(as.integer(substr(as.character(u$ENCUESTA), 1, 2)) == 18))
+sapply(ud[, 7:14], function(v) round(c(media = mean(v, na.rm = TRUE), sin_dato = mean(is.na(v))), 3))
+```
+
+```{r}
+sn <- d$edad >= 5
+cr <- crudo[match(d$id, crudo$id)]
+es <- data.table(edad = floor(d$edad), sexo_fem = as.numeric(grepl("^F|muj|^2", d$sexo, ignore.case = TRUE)), region = as.character(d$region),
+  sin_cobertura = as.numeric(d$Cobertura_salud == "Solo pública"),
+  hacinamiento = as.numeric(d$hacinamiento >= 3),
+  saneamiento = as.numeric(!(grepl("cloaca", cr$SD_3_7) & grepl("dentro de la vivienda", cr$SD_3_4) & grepl("^Inodoro con", cr$SD_3_6))),
+  pantalla = as.numeric(d$horas_sedentarias >= 2), sin_deporte = as.numeric(d$actividad_4_13 == 0),
+  transferencia = as.numeric(grepl("^Recibe", d$SD_MIEMBRO_SORTEADO_SD_25)))
+print(table(d$Cobertura_salud)); print(table(d$SD_MIEMBRO_SORTEADO_SD_25))
+es <- es[sn]; es_m <- d[sn, .(exceso, peso, estrato, upm)]
+comunes <- c("sin_cobertura", "hacinamiento", "saneamiento", "pantalla", "sin_deporte", "transferencia")
+cmp <- rbindlist(lapply(comunes, function(v) data.table(indicador = v,
+  `ENNyS 2 (2018-19)` = weighted.mean(es[[v]], es_m$peso, na.rm = TRUE),
+  `UCA 2018-19` = ud[anio %in% 2018:2019, weighted.mean(get(v), peso, na.rm = TRUE)])))
+fwrite(cmp, "../outputs/t07_comparabilidad_uca.csv"); knitr::kable(cmp, digits = 3, caption = "¿Miden lo mismo las dos encuestas?")
+```
+
+```{r}
+#| fig-width: 10
+#| fig-height: 6
+largo <- melt(ud[, c("anio", "nse", "peso", "pantalla", "sin_deporte", "inseg_alim", "sin_cobertura", "hacinamiento", "saneamiento")],
+              id.vars = c("anio", "nse", "peso"))
+tr <- largo[!is.na(value) & !is.na(nse), .(p = 100 * weighted.mean(value, peso)), by = .(anio, nse, variable)]
+fwrite(tr, "../outputs/t07_uca_tendencias.csv")
+g <- ggplot(tr, aes(anio, p, colour = nse)) + geom_line(linewidth = .9) + geom_point(size = 1.2) + facet_wrap(~variable, scales = "free_y") +
+  labs(x = NULL, y = "Chicos de 5 a 17 años con la privación (%)", colour = "Nivel socioeconómico") + tema
+ggsave("../outputs/f07_uca_tendencias.png", g, width = 10, height = 6, dpi = 150); g
+```
+
+### Transporte: riesgo esperado en los chicos de la UCA
+
+Modelo entrenado en ENNyS 2 solo con las variables comunes y aplicado a cada chico de la EDSA. **Supuesto:** la relación
+entre esas variables y el exceso de peso no cambió. No es una medición de prevalencia: muestra cuánto se movería por
+cambios de composición.
+
+```{r}
+# solo entran los indicadores cuya prevalencia 2018-19 difiere menos de 7 puntos entre las dos encuestas
+comunes <- cmp$indicador[abs(cmp[[2]] - cmp[[3]]) < .07]
+print(comunes)
+vars <- c("edad", "sexo_fem", "region", comunes)
+es2 <- copy(es); ud2 <- copy(ud[complete.cases(ud[, ..vars])])
+for (v in comunes) es2[[v]][is.na(es2[[v]])] <- 0
+form <- reformulate(c("sexo_fem * ns(edad, 3)", "region", comunes), "exceso")
+datos <- cbind(es2, exceso = es_m$exceso)
+W <- pesos_replicados(es_m, B = 200)
+a0 <- glm(form, quasibinomial, datos, weights = es_m$peso / mean(es_m$peso))
+P <- sapply(1:200, function(b) { w <- W[, b]; datos$.w <- w / mean(w); predict(glm(form, quasibinomial, datos, weights = .w), ud2, type = "response") })
+ud2$p <- predict(a0, ud2, type = "response")
+resumen <- function(por) { i <- ud2[, .(idx = list(.I)), by = por]
+  i[, c("esperado", "li", "ls") := rbindlist(lapply(idx, function(k) { w <- ud2$peso[k]; r <- colSums(P[k, , drop = FALSE] * w) / sum(w)
+    list(100 * weighted.mean(ud2$p[k], w), 100 * quantile(r, .025), 100 * quantile(r, .975)) }))][, !"idx"] }
+tr_reg <- resumen(c("region", "anio")); tr_nse <- resumen(c("nse", "anio"))[!is.na(nse)]
+fwrite(tr_reg, "../outputs/t07_transporte_region.csv"); fwrite(tr_nse, "../outputs/t07_transporte_nse.csv")
+knitr::kable(dcast(tr_nse, nse ~ anio, value.var = "esperado"), digits = 1)
+round(sapply(comunes, function(v) coef(a0)[[v]]), 2)
+```
+
+```{r}
+#| fig-width: 10
+#| fig-height: 4.8
+g <- ggplot(tr_reg, aes(anio, esperado)) + geom_ribbon(aes(ymin = li, ymax = ls), alpha = .25, fill = PALETA[1]) + geom_line(colour = PALETA[1]) +
+  facet_wrap(~region) + labs(x = NULL, y = "Exceso de peso esperado, 5 a 17 años (%)") + tema
+ggsave("../outputs/f07_transporte.png", g, width = 10, height = 4.8, dpi = 150); g
+```

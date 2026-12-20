@@ -1,0 +1,89 @@
+---
+title: "13 · Hipótesis: ¿cambia el peso de los determinantes según la edad y el territorio?"
+format: {html: {embed-resources: true}}
+execute: {warning: false, message: false}
+---
+
+Hipótesis del trabajo (de un plan doctoral): *la importancia de los determinantes conductuales, familiares y socioeconómicos diferirá
+entre grupos etarios*. El trabajo agrega el contexto territorial (región).
+
+**Cómo se mide.** Para cada grupo de edad se entrena el modelo con las ocho combinaciones posibles de los tres bloques
+(siempre con sexo, edad y región). El aporte de un bloque es su **valor de Shapley**: cuánto agrega a la devianza explicada,
+promediado sobre todos los órdenes posibles de entrada. Reparte sin doble conteo lo que los bloques comparten.
+Todo fuera de muestra (10 pliegues por conglomerado), promedio de elastic net y boosting.
+
+```{r}
+source("../R/curado_completo.R"); source("../R/modelado.R")
+d <- curada
+MAPA <- list(familiar = c("madre y padre", "hogar", "primera infancia y salud"),
+             socioeconómico = c("socioeconómico", "vivienda", "asistencia y compras"),
+             conductual = c("alimentación", "actividad y sueño", "escuela"))
+BL <- lapply(MAPA, function(f) unlist(FAMILIAS[f], use.names = FALSE))
+BASE <- FAMILIAS[["demografía"]]
+stopifnot(setequal(c(BASE, unlist(BL)), unlist(FAMILIAS)))
+S <- unlist(lapply(0:3, function(k) combn(names(BL), k, simplify = FALSE)), recursive = FALSE)
+clave <- function(s) if (length(s)) paste(sort(s), collapse = "+") else "base"
+EDAD <- levels(d$grupo)
+```
+
+```{r}
+oof <- list()
+for (g in EDAD) {
+  k <- d[grupo == g]; k[, w := peso / mean(peso)]; f <- pliegues(k, 10)
+  P <- sapply(S, function(s) {
+    x <- as.data.frame(k)[, c(BASE, unlist(BL[s]))]
+    x <- x[, sapply(x, function(z) uniqueN(z[!is.na(z)]) > 1), drop = FALSE]
+    cruzar(x, k$exceso, k$w, f)[, "promedio"] })
+  colnames(P) <- sapply(S, clave)
+  nula <- sapply(1:10, function(i) weighted.mean(k$exceso[f != i], k$w[f != i]))[f]
+  oof[[g]] <- list(datos = k, P = P, nula = nula)
+}
+saveRDS(lapply(oof, function(o) list(id = o$datos$id, P = o$P, nula = o$nula)), "../outputs/oof_bloques.rds")
+```
+
+## Aporte de cada bloque, con intervalos
+
+```{r}
+B <- 1000
+# v(S): puntos de devianza explicada que S agrega a sexo, edad y región
+valores <- function(D, W) { m <- colSums(D * W) / sum(W); 100 * (m[["base"]] - m) / m[["nula"]] }
+shapley <- function(v) sapply(names(BL), function(b) {
+  otros <- setdiff(names(BL), b)
+  con <- unlist(lapply(0:2, function(k) combn(otros, k, simplify = FALSE)), recursive = FALSE)
+  sum(sapply(con, function(s) factorial(length(s)) * factorial(2 - length(s)) / 6 * (v[[clave(c(s, b))]] - v[[clave(s)]]))) })
+medir <- function(v) { s <- shapley(v); todos <- clave(names(BL))
+  c(s, total = v[[todos]],
+    setNames(sapply(names(BL), function(b) v[[clave(b)]]), paste0("solo_", names(BL))),
+    setNames(sapply(names(BL), function(b) v[[todos]] - v[[clave(setdiff(names(BL), b))]]), paste0("unico_", names(BL)))) }
+evalua <- function(g, filas, R) {
+  o <- oof[[g]]; y <- o$datos$exceso[filas]
+  D <- cbind(apply(o$P[filas, ], 2, function(p) devianza(y, p)), nula = devianza(y, o$nula[filas]))
+  list(est = medir(valores(D, o$datos$peso[filas])), rep = apply(R[filas, ], 2, function(w) medir(valores(D, w))))
+}
+pesos <- lapply(EDAD, function(g) pesos_replicados(oof[[g]]$datos, B = B)); names(pesos) <- EDAD
+tabla <- function(x, g, region) data.table(grupo = g, region = region, medida = names(x$est), valor = x$est,
+                                           li = apply(x$rep, 1, quantile, .025), ls = apply(x$rep, 1, quantile, .975))
+nac <- setNames(lapply(EDAD, function(g) evalua(g, seq_len(nrow(oof[[g]]$datos)), pesos[[g]])), EDAD)
+res <- rbindlist(lapply(EDAD, function(g) tabla(nac[[g]], g, "País")))
+reg <- rbindlist(lapply(EDAD, function(g) rbindlist(lapply(sort(unique(as.character(d$region))), function(r)
+  tabla(evalua(g, which(oof[[g]]$datos$region == r), pesos[[g]]), g, r)))))
+res <- rbind(res, reg)
+fwrite(res, "../outputs/t13_bloques.csv")
+knitr::kable(res[region == "País"], digits = 2)
+```
+
+## La prueba de la hipótesis: diferencias entre grupos de edad
+
+```{r}
+pares <- list(c("6-9", "2-5"), c("10-17", "2-5"), c("10-17", "6-9"))
+dif <- rbindlist(lapply(pares, function(p) { m <- c(names(BL), "total")
+  r <- nac[[p[1]]]$rep[m, ] - nac[[p[2]]]$rep[m, ]
+  data.table(contraste = paste(p[1], "menos", p[2]), bloque = m, diferencia = nac[[p[1]]]$est[m] - nac[[p[2]]]$est[m],
+             li = apply(r, 1, quantile, .025), ls = apply(r, 1, quantile, .975),
+             p = pmin(1, 2 * pmin(rowMeans(r <= 0), rowMeans(r >= 0)) + 1 / B)) }))
+dif[bloque != "total", p_holm := p.adjust(p, "holm")]
+fwrite(dif, "../outputs/t13_diferencias.csv"); knitr::kable(dif, digits = 3)
+```
+
+Los intervalos reflejan la variabilidad del muestreo con los modelos ya ajustados (bootstrap de Rao-Wu), no la de volver a
+ajustarlos.
