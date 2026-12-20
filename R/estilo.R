@@ -23,6 +23,11 @@ estilo_base <- function(base = 15) theme_minimal(base_size = base, base_family =
         palette.colour.discrete = PALETA, palette.fill.discrete = PALETA,
         palette.colour.continuous = c(AZUL_BAJO, AZUL_ALTO), palette.fill.continuous = c(AZUL_BAJO, AZUL_ALTO))
 estilo <- estilo_base(15)
+# Bandas grises alternadas detrás de las filas de un gráfico de puntos horizontal, para ver a qué
+# categoría pertenece cada punto. n: cantidad de filas (posiciones 1..n); se pinta la de arriba y una sí, una no.
+# log = TRUE si el eje x es logarítmico (ahí el borde izquierdo es 0, porque -Inf no existe en esa escala).
+FONDO_BANDA <- "#edf0f4"
+bandas <- function(n, log = FALSE) annotate("rect", xmin = if (log) 0 else -Inf, xmax = Inf, ymin = seq(n, 1, -2) - .5, ymax = seq(n, 1, -2) + .5, fill = FONDO_BANDA)
 tema <- estilo_base(13)           # para los cuadernos, con figuras más chicas
 
 # gráficos en un dispositivo que dibuja bien la fuente

@@ -56,7 +56,7 @@ if (file.exists("outputs/t13_bloques.csv")) {
   s <- dcast(s, grupo + bl ~ tipo, value.var = c("valor", "li", "ls"))
   s[, `:=`(bloque = factor(ROTULO[bl], ROTULO), grupo = factor(grupo, rev(names(EDAD))))]
   # cada medida con su IC 95 %, una arriba de la otra
-  g <- ggplot(s, aes(y = as.integer(grupo))) + geom_vline(xintercept = 0, colour = GRIS, linewidth = .5) +
+  g <- ggplot(s, aes(y = as.integer(grupo))) + bandas(3) + geom_vline(xintercept = 0, colour = GRIS, linewidth = .5) +
     geom_linerange(aes(xmin = li_solo, xmax = ls_solo, y = as.integer(grupo) + .15), colour = "#257de0", linewidth = 1) +
     geom_linerange(aes(xmin = li_unico, xmax = ls_unico, y = as.integer(grupo) - .15), colour = "#0d366b", linewidth = 1) +
     geom_point(aes(x = valor_solo, y = as.integer(grupo) + .15, shape = "Solo ese bloque (sin los otros)"), size = 4.2, fill = "white", colour = "#257de0", stroke = 1.6) +
@@ -190,7 +190,7 @@ vs <- unique(o$variable); o[, y := match(variable, rev(vs)) + ifelse(as.integer(
 bonito <- c(temperatura = "Temperatura", amplitud = "Amplitud térmica", lluvia = "Lluvia", humedad = "Humedad",
             radiacion = "Radiación solar", viento = "Viento", altura = "Altura")
 et <- rev(vs); et <- ifelse(et %in% names(bonito), bonito[et], et)
-g <- ggplot(o, aes(razon_odds, y, colour = aj)) + geom_vline(xintercept = 1, colour = TINTA, linewidth = .5) +
+g <- ggplot(o, aes(razon_odds, y, colour = aj)) + bandas(length(vs), log = TRUE) + geom_vline(xintercept = 1, colour = TINTA, linewidth = .5) +
   geom_linerange(aes(xmin = li, xmax = ls), linewidth = 1) + geom_point(size = 3.2) + scale_x_log10() +
   scale_colour_manual(values = c("#86b6ef", "#0d366b"), name = "Ajustado por") + scale_y_continuous(breaks = seq_along(vs), labels = unname(et)) +
   labs(title = "Ninguna variable del clima muestra una asociación firme", x = "Razón de chances de exceso de peso por un desvío del clima", y = NULL,

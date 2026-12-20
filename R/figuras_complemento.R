@@ -18,7 +18,7 @@ es[, `:=`(escalon = factor(sub("^([0-9])\\..*", "\\1", paso), 1:3, ESC),
           edad = factor(paste(grupo, "años"), rev(paste(c("2-5", "6-9", "10-17"), "años"))),
           factor = factor(factor, c("Ingreso más bajo", "Sin secundario completo", "Solo cobertura pública")))]
 pd <- position_dodge(width = -.6)
-G("escalera", ggplot(es, aes(dif, edad, colour = escalon, group = escalon)) +
+G("escalera", ggplot(es, aes(dif, edad, colour = escalon, group = escalon)) + scale_y_discrete() + bandas(3) +
   geom_vline(xintercept = 0, linetype = 2, linewidth = .9, colour = "#14213d") +
   geom_linerange(aes(xmin = li, xmax = ls), linewidth = 1.2, position = pd) + geom_point(size = 4, position = pd) +
   facet_wrap(~factor) + scale_colour_manual(values = setNames(c("#a8b0bd", "#4f95e2", "#0d366b"), ESC)) +
@@ -55,7 +55,7 @@ GR <- c("6-9 (responde un adulto)" = "6-9 años · contesta un adulto", "10-12 (
         "13-17 (responde el adolescente)" = "13-17 años · contesta el chico")
 inf[, `:=`(g = factor(GR[grupo], unname(GR)), bl = factor(medida, rev(c("familiar", "socioeconómico", "conductual")), rev(c("Familia", "Socioeconómico", "Conducta"))))]
 pd3 <- position_dodge(width = -.75)
-G("informante", ggplot(inf, aes(valor, bl, colour = g, group = g)) + geom_vline(xintercept = 0, colour = TINTA, linewidth = .6) +
+G("informante", ggplot(inf, aes(valor, bl, colour = g, group = g)) + scale_y_discrete() + bandas(3) + geom_vline(xintercept = 0, colour = TINTA, linewidth = .6) +
   geom_linerange(aes(xmin = li, xmax = ls), linewidth = 1.5, position = pd3) + geom_point(size = 4.6, position = pd3) +
   geom_text(aes(x = ls, label = coma(valor, 1)), hjust = -.3, size = TX, colour = TINTA, position = pd3, show.legend = FALSE) +
   scale_colour_manual(values = c("#86b6ef", "#2a78d6", "#0d366b")) + scale_x_continuous(expand = expansion(mult = c(.03, .1)), labels = function(v) coma(v, 1)) +
@@ -125,7 +125,7 @@ aj[, `:=`(modelo = factor(modelo, MOD), sexo = factor(sexo, c("Mujeres", "Varone
 pint <- unique(aj[, .(modelo, p_interaccion)]); fp <- function(p) ifelse(p < .001, "< 0,001", paste("=", coma(p, 3)))
 sub_int <- paste0("Superior vs. primario, mujeres frente a varones: p ", fp(pint$p_interaccion[1]), " (edad y región) y p ", fp(pint$p_interaccion[2]), " (con ingreso y hábitos)")
 aj[, y := as.integer(educ) + ifelse(modelo == MOD[1], .17, -.17)]
-G("adultos_ajuste", ggplot(aj, aes(dif, y, colour = modelo)) + geom_vline(xintercept = 0, colour = TINTA, linewidth = .6) +
+G("adultos_ajuste", ggplot(aj, aes(dif, y, colour = modelo)) + bandas(2) + geom_vline(xintercept = 0, colour = TINTA, linewidth = .6) +
   geom_linerange(aes(xmin = li, xmax = ls), linewidth = 1.6) + geom_point(size = 4.6) +
   geom_text(aes(x = ls, label = coma(dif, 1)), hjust = -.3, size = TX - .6, colour = TINTA, show.legend = FALSE) +
   scale_y_continuous(breaks = 1:2, labels = levels(aj$educ), expand = expansion(add = .35)) +

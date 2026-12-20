@@ -73,7 +73,7 @@ G("desempeno", (g1 + g2) + plot_layout(guides = "collect") & theme(legend.positi
 # 5. Aporte de cada bloque por edad ------------------------------------------------
 b <- L("t13_bloques.csv"); n <- b[region == "País" & medida %in% names(BLOQUE)]
 n[, `:=`(grupo = factor(grupo, names(EDAD)), y = 4 - match(medida, names(BLOQUE)))]; n[, y := y + .26 * (2 - as.integer(grupo))]
-G("aporte", ggplot(n, aes(valor, y, colour = grupo)) + geom_vline(xintercept = 0, colour = GRIS, linewidth = .6) +
+G("aporte", ggplot(n, aes(valor, y, colour = grupo)) + bandas(3) + geom_vline(xintercept = 0, colour = GRIS, linewidth = .6) +
   geom_linerange(aes(xmin = li, xmax = ls), linewidth = 1.6) + geom_point(size = 5) +
   geom_text(aes(x = ls, label = coma(valor)), hjust = -.35, size = TX, colour = TINTA, show.legend = FALSE) +
   scale_colour_manual(values = EDAD, name = "Edad (años)") + scale_x_continuous(expand = expansion(mult = c(.03, .12))) +
@@ -97,21 +97,26 @@ fu[, bl := factor(ROT[bloque], unname(ROT)[c(1, 3)])]; ct[, bl := factor(ROT[blo
 ns <- uniqueN(ct$sorteo); RED <- paste0("10-17 con la muestra achicada al tamaño de 6-9 (", ns, " sorteos)")
 seis <- b[region == "País" & grupo == "6-9" & medida %in% c("familiar", "conductual"), .(bl = factor(ROT[medida], levels(fu$bl)), valor)]
 G("control", ggplot() + geom_hline(yintercept = 0, colour = GRIS, linewidth = .6) +
-  geom_segment(data = seis, aes(x = as.integer(bl) - .45, xend = as.integer(bl) + .45, y = valor, yend = valor, linetype = "6-9 años (referencia)"), colour = "#86b6ef", linewidth = 1.4) +
+  geom_segment(data = seis, aes(x = as.integer(bl) - .42, xend = as.integer(bl) + .42, y = valor, yend = valor), colour = "#2a78d6", linewidth = 1.1, linetype = "22") +
+  geom_text(data = seis, aes(as.integer(bl) - .42, valor, label = paste0("6-9 años: ", sub("-", "\u2212", formatC(valor, format = "f", digits = 1, decimal.mark = ","))),
+    vjust = ifelse(valor < 0, 1.4, -.5)), hjust = 0, size = TX - .6, colour = "#2a78d6") +
   geom_violin(data = ct, aes(as.integer(bl) + .18, valor, group = bl, fill = RED), colour = NA, alpha = .35, width = .32) +
-  geom_point(data = ct, aes(as.integer(bl) + .18 + runif(nrow(ct), -.04, .04), valor), colour = "#f47230", size = 2.4, alpha = .8) +
+  geom_point(data = ct, aes(as.integer(bl) + .18 + {set.seed(17); runif(nrow(ct), -.04, .04)}, valor), colour = "#f47230", size = 2.4, alpha = .8) +
   geom_pointrange(data = fu, aes(as.integer(bl) - .18, valor, ymin = li, ymax = ls, colour = "10-17 con la muestra completa (IC 95 %)"), size = 1.2, linewidth = 1.6) +
   scale_x_continuous(breaks = 1:2, labels = levels(fu$bl), limits = c(.5, 2.5)) +
-  scale_colour_manual(values = "#0d366b", name = NULL) + scale_fill_manual(values = "#f47230", name = NULL) + scale_linetype_manual(values = 1, name = NULL) +
-  guides(colour = guide_legend(order = 1), fill = guide_legend(order = 2), linetype = guide_legend(order = 3)) +
+  scale_y_continuous(breaks = seq(0, 8, 2), limits = c(-1.3, NA)) +
+  scale_colour_manual(values = "#0d366b", name = NULL) + scale_fill_manual(values = "#f47230", name = NULL) +
+  guides(colour = guide_legend(order = 1), fill = guide_legend(order = 2)) +
   labs(x = NULL, y = "Puntos de devianza explicada") + E + theme(panel.grid.major.x = element_blank(), axis.text.x = element_text(colour = TINTA, size = 22),
-  legend.box = "vertical", legend.spacing.y = unit(2, "pt"), legend.text = element_text(size = 17)), h = 5.6)
+  legend.box = "vertical", legend.box.just = "left", legend.justification = "left", legend.spacing.y = unit(2, "pt"), legend.text = element_text(size = 17)), h = 5.6)
 
 # 8. Magnitud en probabilidad ---------------------------------------------------------
 f <- L("t14_factores.csv")
 corto <- c("Madre con obesidad", "Padre con obesidad", "Ingreso más bajo", "Sin secundario completo", "Solo cobertura pública", "4 h o más sedentarias", "Desayuna 0 a 3 días", "Bebidas azucaradas a diario")
 f[, `:=`(que = factor(corto[match(etiqueta, unique(etiqueta))], rev(corto)), grupo = factor(grupo, names(EDAD)), bl = factor(ROTULO_B <- c(familiar = "Familia", socioeconómico = "Socioeco-\nnómico", conductual = "Conducta")[bloque], c("Familia", "Socioeco-\nnómico", "Conducta")))]
-G("factores", ggplot(f, aes(dif, que, colour = grupo)) + geom_vline(xintercept = 0, colour = TINTA, linewidth = .5) +
+fb <- unique(f[, .(bl, que)])[, .(k = .N), bl][, .(y = seq(k, 1, -2)), bl]   # bandas: cada panel tiene sus filas
+G("factores", ggplot(f, aes(dif, que, colour = grupo)) + scale_y_discrete() +
+  geom_rect(data = fb, aes(ymin = y - .5, ymax = y + .5), xmin = -Inf, xmax = Inf, fill = FONDO_BANDA, inherit.aes = FALSE) + geom_vline(xintercept = 0, colour = TINTA, linewidth = .5) +
   geom_linerange(aes(xmin = li, xmax = ls), position = position_dodge(width = -.75), linewidth = 1.2) + geom_point(position = position_dodge(width = -.75), size = 3.4) +
   facet_grid(bl ~ ., scales = "free_y", space = "free_y", switch = "y") + scale_colour_manual(values = EDAD, name = "Edad (años)") +
   labs(x = "Diferencia de probabilidad (puntos porcentuales)", y = NULL) + E +
@@ -128,7 +133,7 @@ G("territorio", ggplot(tt, aes(bloque, region, fill = pmax(valor, 0))) + geom_ti
 # 10. Región no vista -----------------------------------------------------------------
 r <- L("t06_regiones.csv"); r[, v := factor(validacion, c("Con la región en el entrenamiento", "Región nueva"), c("Con la región en el entrenamiento", "Sin la región (región nueva)"))]
 r[, y := match(region, rev(sort(unique(region)))) + ifelse(as.integer(v) == 1, .17, -.17)]
-G("regiones", ggplot(r, aes(auc, y, colour = v)) + geom_linerange(aes(xmin = li, xmax = ls), linewidth = 1.6) + geom_point(size = 4.6) +
+G("regiones", ggplot(r, aes(auc, y, colour = v)) + bandas(uniqueN(r$region)) + geom_linerange(aes(xmin = li, xmax = ls), linewidth = 1.6) + geom_point(size = 4.6) +
   scale_colour_manual(values = c("#0d366b", "#f47230"), name = NULL) + scale_y_continuous(breaks = seq_along(unique(r$region)), labels = rev(sort(unique(r$region)))) +
   labs(x = "AUC (0,5 es azar)", y = NULL) + E + theme(panel.grid.major.y = element_blank(), legend.direction = "vertical", axis.text.y = element_text(colour = TINTA)), h = 5.6)
 
@@ -136,12 +141,12 @@ G("regiones", ggplot(r, aes(auc, y, colour = v)) + geom_linerange(aes(xmin = li,
 NOM <- c(padres_secundario = "Padres con secundario", fruta_diaria = "Fruta diaria", verdura_diaria = "Verdura diaria", gaseosa_diaria = "Bebida azucarada",
          snacks_semanal = "Snacks semanales", sedentario_3h = "Sentado 3 h o más", exceso = "Exceso de peso")
 FU <- c("ENNyS 2", "EMSE 2018"); COL2 <- setNames(c("#2a78d6", "#f47230"), FU)
-txt_panel <- function(dat, lab, xl) ggplot(dat, aes(y = variable)) + geom_text(aes(x = 0, label = {{ lab }}), hjust = 0, size = TX, colour = TINTA) +
+txt_panel <- function(dat, lab, xl) ggplot(dat, aes(y = variable)) + scale_y_discrete() + bandas(nlevels(dat$variable)) + geom_text(aes(x = 0, label = {{ lab }}), hjust = 0, size = TX, colour = TINTA) +
   scale_x_continuous(limits = c(0, 1), expand = c(0, 0)) + labs(x = xl, y = NULL) + E + theme(axis.text = element_blank(), panel.grid.major = element_blank())
 pv <- L("t15_prevalencias.csv"); dp <- L("t15_prevalencias_dif.csv")
 pv[, variable := factor(NOM[variable], rev(NOM))]; pv[, fuente := factor(fuente, FU)]; dp[, variable := factor(NOM[variable], rev(NOM))]
 dp[, et := sprintf("%+.0f", diferencia_pp)]
-g1 <- ggplot(pv, aes(pct, variable, colour = fuente)) + geom_pointrange(aes(xmin = li, xmax = ls), position = position_dodge(width = .6), linewidth = 1.2, size = .9) +
+g1 <- ggplot(pv, aes(pct, variable, colour = fuente)) + scale_y_discrete() + bandas(nlevels(pv$variable)) + geom_pointrange(aes(xmin = li, xmax = ls), position = position_dodge(width = .6), linewidth = 1.2, size = .9) +
   scale_colour_manual(values = COL2, name = NULL) + scale_x_continuous(limits = c(0, 82), breaks = c(0, 25, 50, 75), labels = pct) + labs(x = "% estandarizado por edad y sexo", y = NULL) +
   E + theme(panel.grid.major.y = element_blank(), axis.text.y = element_text(colour = TINTA, size = 19), legend.position = "top")
 G("niveles", g1 + txt_panel(dp, et, "Diferencia (pp)") + plot_layout(widths = c(3.2, .6)), h = 5.8)
@@ -149,10 +154,10 @@ G("niveles", g1 + txt_panel(dp, et, "Diferencia (pp)") + plot_layout(widths = c(
 OR <- L("t15_or.csv")[variante == "principal"]; HET <- L("t15_heterogeneidad.csv")[variante == "principal"]
 vv <- NOM[names(NOM) != "exceso"]; OR[, variable := factor(NOM[variable], rev(vv))]; OR[, fuente := factor(fuente, FU)]; HET[, variable := factor(NOM[variable], rev(vv))]
 HET[, et := ifelse(p_holm < .001, "< 0,001", coma(p_holm, 2))]
-ga <- ggplot(OR, aes(or, variable, colour = fuente)) + geom_vline(xintercept = 1, colour = TINTA, linewidth = .5) + geom_pointrange(aes(xmin = li, xmax = ls), position = position_dodge(width = .6), linewidth = 1.2, size = .9) +
+ga <- ggplot(OR, aes(or, variable, colour = fuente)) + scale_y_discrete() + bandas(nlevels(OR$variable), log = TRUE) + geom_vline(xintercept = 1, colour = TINTA, linewidth = .5) + geom_pointrange(aes(xmin = li, xmax = ls), position = position_dodge(width = .6), linewidth = 1.2, size = .9) +
   scale_x_log10(breaks = c(.5, .75, 1, 1.5), labels = c("0,5", "0,75", "1", "1,5")) + scale_colour_manual(values = COL2, name = NULL) + labs(title = "Razón de chances en cada encuesta", subtitle = "más de 1: más exceso", x = NULL, y = NULL) +
   E + theme(panel.grid.major.y = element_blank(), axis.text.y = element_text(colour = TINTA, size = 19), legend.position = "top", plot.title = element_text(size = 20, face = "bold"), plot.subtitle = element_text(size = 17))
-gb <- ggplot(HET, aes(cociente_or, variable)) + geom_vline(xintercept = 1, colour = TINTA, linewidth = .5) + geom_pointrange(aes(xmin = li, xmax = ls), colour = "#444444", linewidth = 1.2, size = .9) +
+gb <- ggplot(HET, aes(cociente_or, variable)) + scale_y_discrete() + bandas(nlevels(HET$variable), log = TRUE) + geom_vline(xintercept = 1, colour = TINTA, linewidth = .5) + geom_pointrange(aes(xmin = li, xmax = ls), colour = "#444444", linewidth = 1.2, size = .9) +
   scale_x_log10(breaks = c(.5, 1, 2), labels = c("0,5", "1", "2")) + labs(title = "EMSE ÷ ENNyS 2", subtitle = "1 = igual asociación", x = NULL, y = NULL) + E +
   theme(axis.text.y = element_blank(), panel.grid.major.y = element_blank(), plot.title = element_text(size = 20, face = "bold"), plot.subtitle = element_text(size = 17))
 gc <- txt_panel(HET, et, NULL) + labs(title = "p (Holm)", subtitle = "< 0,05: difieren") + theme(plot.title = element_text(size = 20, face = "bold"), plot.subtitle = element_text(size = 17))
@@ -166,7 +171,7 @@ sl <- rbind(sx[, .(variable, v = "ENNyS 2", or = or_ennys, li = ennys_li, ls = e
             ie[, .(variable, v = "EMSE, como se declaró", or = or_obs, li = obs_li, ls = obs_ls)],
             ie[, .(variable, v = "EMSE, corregida", or = or_cor, li = cor_li, ls = cor_ls)])
 sl[, v := factor(v, c("ENNyS 2", "EMSE, como se declaró", "EMSE, corregida"))]
-G("sesgo", ggplot(sl, aes(or, variable, colour = v, shape = v)) + geom_vline(xintercept = 1, colour = TINTA, linewidth = .5) +
+G("sesgo", ggplot(sl, aes(or, variable, colour = v, shape = v)) + scale_y_discrete() + bandas(nlevels(sl$variable), log = TRUE) + geom_vline(xintercept = 1, colour = TINTA, linewidth = .5) +
   geom_linerange(aes(xmin = li, xmax = ls), position = position_dodge(width = .75), linewidth = 1.2, na.rm = TRUE) + geom_point(position = position_dodge(width = .75), size = 4.2, stroke = 1.6, fill = "white") +
   scale_colour_manual(values = c("#2a78d6", "#f47230", "#f47230"), name = NULL) + scale_shape_manual(values = c(16, 1, 16), name = NULL) +
   scale_x_log10(breaks = c(.5, .75, 1, 1.5, 2), labels = c("0,5", "0,75", "1", "1,5", "2")) + labs(x = "Razón de chances bruta (escala log., IC 95 %)", y = NULL) +
@@ -191,7 +196,7 @@ G("decision", ggplot(dec, aes(um, b, colour = e)) + geom_hline(yintercept = 0, c
 
 bl <- L("t15_bloques.csv")[medida != "total"]
 bl[, base := factor(base, c("ENNyS 2", "EMSE 2018", "Unidas"))]; bl[, medida := factor(medida, c("conductual", "socioeconómico"), c("Conducta", "Socioeconómico"))]
-G("bloques", ggplot(bl, aes(valor, medida, colour = base)) + geom_vline(xintercept = 0, colour = TINTA, linewidth = .5) +
+G("bloques", ggplot(bl, aes(valor, medida, colour = base)) + scale_y_discrete() + bandas(2) + geom_vline(xintercept = 0, colour = TINTA, linewidth = .5) +
   geom_pointrange(aes(xmin = li, xmax = ls), position = position_dodge(width = .7), linewidth = 1.4, size = 1) +
   scale_colour_manual(values = c("ENNyS 2" = "#2a78d6", "EMSE 2018" = "#f47230", "Unidas" = "#14213d"), name = NULL, breaks = c("ENNyS 2", "EMSE 2018", "Unidas")) +
   scale_x_continuous(breaks = seq(-.6, .6, .2), labels = function(v) coma(v, 1)) +
