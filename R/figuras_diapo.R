@@ -125,10 +125,14 @@ G("factores", ggplot(f, aes(dif, que, colour = grupo)) + scale_y_discrete() +
 # 9. Territorio -----------------------------------------------------------------------
 orden <- c("País", "Centro", "Cuyo", "GBA", "NEA", "NOA", "Patagonia"); tt <- b[medida %in% names(BLOQUE)]
 tt[, `:=`(region = factor(region, rev(orden)), bloque = factor(ROT[medida], unname(ROT)), grupo = factor(paste(grupo, "años"), paste(names(EDAD), "años")))]
-G("territorio", ggplot(tt, aes(bloque, region, fill = pmax(valor, 0))) + geom_tile(colour = "white", linewidth = 1.5) +
-  geom_text(aes(label = gsub("-0,0(?![0-9])", "0,0", paste0(coma(valor), ifelse(li > 0 | ls < 0, "*", ""), "\n(", coma(li), "; ", coma(ls), ")"), perl = TRUE), colour = valor > .55 * max(tt$valor)), size = TX - 1.6, lineheight = .9) + geom_hline(yintercept = 6.5, colour = TINTA, linewidth = .8) +
-  facet_wrap(~grupo) + scale_fill_gradient(low = "#eef5fd", high = "#0d366b", guide = "none") + scale_colour_manual(values = c(`FALSE` = TINTA, `TRUE` = "white"), guide = "none") +
-  scale_x_discrete(labels = c("Fam.", "Socio.", "Cond."), position = "top") + labs(x = NULL, y = NULL) + E + theme(panel.grid = element_blank(), axis.text = element_text(colour = TINTA)), h = 6)
+tt[, y := as.integer(region) + c(familiar = .25, socioeconómico = 0, conductual = -.25)[medida]]
+G("territorio", ggplot(tt, aes(valor, y, colour = factor(medida, names(BLOQUE)))) + bandas(length(orden)) + geom_vline(xintercept = 0, colour = TINTA, linewidth = .5) +
+  geom_hline(yintercept = length(orden) - .5, colour = GRIS, linewidth = .6) + geom_linerange(aes(xmin = li, xmax = ls), linewidth = 1.1) + geom_point(aes(shape = li > 0 | ls < 0), size = 3, fill = "white", stroke = 1.3) +
+  facet_wrap(~grupo) + scale_colour_manual(values = BLOQUE, labels = unname(ROT), name = NULL) +
+  scale_shape_manual(values = c(`TRUE` = 16, `FALSE` = 21), breaks = c("TRUE", "FALSE"), labels = c("IC excluye el 0", "IC incluye el 0"), name = NULL) +
+  guides(colour = guide_legend(order = 1), shape = guide_legend(order = 2, override.aes = list(colour = TINTA))) +
+  scale_y_continuous(breaks = seq_along(orden), labels = rev(orden), expand = c(0, 0)) + labs(x = "Puntos de devianza explicada (Shapley, IC 95 %)", y = NULL) + E +
+  theme(panel.grid.major.y = element_blank(), panel.grid.minor = element_blank(), axis.text.y = element_text(colour = TINTA), legend.position = "top", strip.text = element_text(face = "bold", size = 20), panel.spacing = unit(1.2, "lines")), h = 6.4)
 
 # 10. Región no vista -----------------------------------------------------------------
 r <- L("t06_regiones.csv"); r[, v := factor(validacion, c("Con la región en el entrenamiento", "Región nueva"), c("Con la región en el entrenamiento", "Sin la región (región nueva)"))]
