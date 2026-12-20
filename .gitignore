@@ -6,7 +6,3 @@ data/raw/mapa/provincias_ign.geojson
 .Rproj.user/
 .Rhistory
 .DS_Store
-
-# material interno del grupo
-presentacion/
-docs/

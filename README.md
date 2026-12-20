@@ -34,7 +34,6 @@ El diseño muestral se resuelve con bootstrap de Rao-Wu programado en `R/funcion
 
 1. Bajar los datos según `data/README.md`.
 2. Desde `notebooks/`, renderizar `01_curado`, `06_modelo_predictivo`, `07_todas_las_bases`, `08_gam`, `09_clima`, `10_smn`, `11_clima_predictor`, `12_clima_territorio`, `13_edad_region`, `14_factores` y `15_base_unificada`, en ese orden; después `Rscript R/figuras_diapo.R` y `Rscript R/figuras_h2.R` desde la raíz (todas las figuras de la presentación) y, desde `notebooks/`, `Rscript ../R/control_tamano.R` y `Rscript ../R/descriptivos.R` (antes de `09`, correr `Rscript R/bajar_clima.R` desde la raíz). Luego, desde `notebooks/`, `16_escalera_socio` y `17_adultos_enfr`, desde la raíz `Rscript R/control_informante.R` (usa las predicciones del cuaderno 13) y `Rscript R/figuras_complemento.R`.
-3. Renderizar `presentacion/diapositivas.qmd` (lee las tablas y figuras de `outputs/`).
 
 ## Estructura
 
@@ -60,8 +59,6 @@ notebooks/16         lo socioeconómico en escalera: solo, con conducta y con el
 notebooks/17         complemento: obesidad en adultos según educación (ENFR 2018)
 notebooks/01 a 05    primera versión, explicativa, con 25 variables (GLM, GAM, cuantílica, conforme)
 outputs/             tablas (t*), figuras (f*) e inventario_variables.csv
-presentacion/        diapositivas de los 5 videos, con guion en las notas
-docs/                notas sobre los videos de la materia y lista TRIPOD+AI
 ```
 
 ## Primera versión (notebooks 02 a 05)
