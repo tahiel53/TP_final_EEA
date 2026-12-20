@@ -126,7 +126,7 @@ G("factores", ggplot(f, aes(dif, que, colour = grupo)) + scale_y_discrete() +
 orden <- c("País", "Centro", "Cuyo", "GBA", "NEA", "NOA", "Patagonia"); tt <- b[medida %in% names(BLOQUE)]
 tt[, `:=`(region = factor(region, rev(orden)), bloque = factor(ROT[medida], unname(ROT)), grupo = factor(paste(grupo, "años"), paste(names(EDAD), "años")))]
 G("territorio", ggplot(tt, aes(bloque, region, fill = pmax(valor, 0))) + geom_tile(colour = "white", linewidth = 1.5) +
-  geom_text(aes(label = paste0(coma(valor), ifelse(li > 0, "*", "")), colour = valor > .55 * max(tt$valor)), size = TX - .6) + geom_hline(yintercept = 6.5, colour = TINTA, linewidth = .8) +
+  geom_text(aes(label = gsub("-0,0(?![0-9])", "0,0", paste0(coma(valor), ifelse(li > 0 | ls < 0, "*", ""), "\n(", coma(li), "; ", coma(ls), ")"), perl = TRUE), colour = valor > .55 * max(tt$valor)), size = TX - 1.6, lineheight = .9) + geom_hline(yintercept = 6.5, colour = TINTA, linewidth = .8) +
   facet_wrap(~grupo) + scale_fill_gradient(low = "#eef5fd", high = "#0d366b", guide = "none") + scale_colour_manual(values = c(`FALSE` = TINTA, `TRUE` = "white"), guide = "none") +
   scale_x_discrete(labels = c("Fam.", "Socio.", "Cond."), position = "top") + labs(x = NULL, y = NULL) + E + theme(panel.grid = element_blank(), axis.text = element_text(colour = TINTA)), h = 6)
 
@@ -145,11 +145,13 @@ txt_panel <- function(dat, lab, xl) ggplot(dat, aes(y = variable)) + scale_y_dis
   scale_x_continuous(limits = c(0, 1), expand = c(0, 0)) + labs(x = xl, y = NULL) + E + theme(axis.text = element_blank(), panel.grid.major = element_blank())
 pv <- L("t15_prevalencias.csv"); dp <- L("t15_prevalencias_dif.csv")
 pv[, variable := factor(NOM[variable], rev(NOM))]; pv[, fuente := factor(fuente, FU)]; dp[, variable := factor(NOM[variable], rev(NOM))]
-dp[, et := sprintf("%+.0f", diferencia_pp)]
 g1 <- ggplot(pv, aes(pct, variable, colour = fuente)) + scale_y_discrete() + bandas(nlevels(pv$variable)) + geom_pointrange(aes(xmin = li, xmax = ls), position = position_dodge(width = .6), linewidth = 1.2, size = .9) +
   scale_colour_manual(values = COL2, name = NULL) + scale_x_continuous(limits = c(0, 82), breaks = c(0, 25, 50, 75), labels = pct) + labs(x = "% estandarizado por edad y sexo", y = NULL) +
   E + theme(panel.grid.major.y = element_blank(), axis.text.y = element_text(colour = TINTA, size = 19), legend.position = "top")
-G("niveles", g1 + txt_panel(dp, et, "Diferencia (pp)") + plot_layout(widths = c(3.2, .6)), h = 5.8)
+g2 <- ggplot(dp, aes(diferencia_pp, variable)) + scale_y_discrete() + bandas(nlevels(dp$variable)) + geom_vline(xintercept = 0, colour = TINTA, linewidth = .5) +
+  geom_pointrange(aes(xmin = li, xmax = ls), colour = "#444444", linewidth = 1.2, size = .9) + scale_x_continuous(breaks = c(-20, 0, 20)) +
+  labs(x = "EMSE menos\nENNyS 2 (pp)", y = NULL) + E + theme(panel.grid.major.y = element_blank(), axis.text.y = element_blank())
+G("niveles", g1 + g2 + plot_layout(widths = c(3.2, 1.3)), h = 5.8)
 
 OR <- L("t15_or.csv")[variante == "principal"]; HET <- L("t15_heterogeneidad.csv")[variante == "principal"]
 vv <- NOM[names(NOM) != "exceso"]; OR[, variable := factor(NOM[variable], rev(vv))]; OR[, fuente := factor(fuente, FU)]; HET[, variable := factor(NOM[variable], rev(vv))]
