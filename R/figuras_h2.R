@@ -53,13 +53,16 @@ if (file.exists("outputs/t13_bloques.csv")) {
   # 3. Solo contra único
   s <- b[region == "País" & grepl("^(solo|unico)_", medida)]
   s[, `:=`(tipo = sub("_.*", "", medida), bl = sub("^[a-z]+_", "", medida))]
-  s <- dcast(s, grupo + bl ~ tipo, value.var = "valor")
+  s <- dcast(s, grupo + bl ~ tipo, value.var = c("valor", "li", "ls"))
   s[, `:=`(bloque = factor(ROTULO[bl], ROTULO), grupo = factor(grupo, rev(names(EDAD))))]
-  g <- ggplot(s, aes(y = grupo)) + geom_vline(xintercept = 0, colour = GRIS, linewidth = .5) +
-    geom_segment(aes(x = unico, xend = solo, yend = grupo), colour = "#c3c2b7", linewidth = 1.6) +
-    geom_point(aes(x = solo, shape = "Él solo"), size = 4.2, fill = "white", colour = "#257de0", stroke = 1.6) +
-    geom_point(aes(x = unico, shape = "Lo que nadie más aporta"), size = 4.6, colour = "#0d366b") +
-    scale_shape_manual(values = c("Él solo" = 21, "Lo que nadie más aporta" = 16), name = NULL) + facet_wrap(~bloque) +
+  # cada medida con su IC 95 %, una arriba de la otra
+  g <- ggplot(s, aes(y = as.integer(grupo))) + geom_vline(xintercept = 0, colour = GRIS, linewidth = .5) +
+    geom_linerange(aes(xmin = li_solo, xmax = ls_solo, y = as.integer(grupo) + .15), colour = "#257de0", linewidth = 1) +
+    geom_linerange(aes(xmin = li_unico, xmax = ls_unico, y = as.integer(grupo) - .15), colour = "#0d366b", linewidth = 1) +
+    geom_point(aes(x = valor_solo, y = as.integer(grupo) + .15, shape = "Solo ese bloque (sin los otros)"), size = 4.2, fill = "white", colour = "#257de0", stroke = 1.6) +
+    geom_point(aes(x = valor_unico, y = as.integer(grupo) - .15, shape = "Lo que agrega a los otros dos"), size = 4.6, colour = "#0d366b") +
+    scale_y_continuous(breaks = 1:3, labels = levels(s$grupo)) +
+    scale_shape_manual(values = c("Solo ese bloque (sin los otros)" = 21, "Lo que agrega a los otros dos" = 16), name = NULL) + facet_wrap(~bloque) +
     labs(title = tit[3], subtitle = "Puntos de devianza explicada: cada bloque por separado, y lo que se pierde al quitarlo del modelo completo",
          x = NULL, y = "Edad (años)", caption = paste("La distancia entre los dos puntos es información que también está en los otros bloques.", FUENTE)) + estilo
   guardar("h2_solo_unico.png", g, h = 4.8)
@@ -142,12 +145,12 @@ guardar("h2_decision.png", g, h = 4.6)
 suppressMessages({library(quantreg); library(splines)})
 d[, w := peso / mean(peso)]
 nueva <- data.frame(edad = seq(2.1, 17.9, .1)); taus <- c(.1, .5, .9)
-cur <- rbindlist(lapply(taus, function(t) data.table(edad = nueva$edad, t = t,
-  z = predict(suppressWarnings(rq(z ~ bs(edad, df = 6), tau = t, data = d, weights = w, method = "fn")), nueva))))
+cur <- L("t20_cuantiles_ic.csv")[, t := tau]                             # con bandas del 95 % (R/intervalos_extra.R)
 pc <- c("Percentil 90", "Percentil 50 (mediana)", "Percentil 10")
 cur[, p := factor(pc[match(t, rev(taus))], pc)]
 ref <- data.table(p = factor(pc, pc), z = qnorm(rev(taus)))
 g <- ggplot(cur, aes(edad, z)) + geom_hline(data = ref, aes(yintercept = z, linetype = "Referencia OMS"), colour = GRIS, linewidth = .8) +
+  geom_ribbon(aes(ymin = li, ymax = ls), fill = "#2a78d6", alpha = .2) +
   geom_line(aes(linetype = "Argentina"), colour = "#2a78d6", linewidth = 1.3) + facet_wrap(~p) +
   scale_linetype_manual(values = c("Argentina" = 1, "Referencia OMS" = 2), name = NULL) +
   labs(title = "El peso de los chicos argentinos está corrido hacia arriba", x = "Edad (años)", y = "Puntaje z de IMC para la edad",
@@ -190,7 +193,7 @@ et <- rev(vs); et <- ifelse(et %in% names(bonito), bonito[et], et)
 g <- ggplot(o, aes(razon_odds, y, colour = aj)) + geom_vline(xintercept = 1, colour = TINTA, linewidth = .5) +
   geom_linerange(aes(xmin = li, xmax = ls), linewidth = 1) + geom_point(size = 3.2) + scale_x_log10() +
   scale_colour_manual(values = c("#86b6ef", "#0d366b"), name = "Ajustado por") + scale_y_continuous(breaks = seq_along(vs), labels = unname(et)) +
-  labs(title = "Ninguna variable del clima muestra una asociación firme", x = "Razón de odds de exceso de peso por un desvío del clima", y = NULL,
+  labs(title = "Ninguna variable del clima muestra una asociación firme", x = "Razón de chances de exceso de peso por un desvío del clima", y = NULL,
        caption = "Barras: intervalo del 95 %. Clima de NASA POWER en 94 departamentos; peso de ENNyS 2.") +
   estilo + theme(panel.grid.major.y = element_blank(), panel.grid.minor.y = element_blank())
 guardar("h2_clima_or.png", g, h = 5.4)
@@ -199,13 +202,15 @@ if (file.exists("outputs/t08_curvas.csv")) {
   pa <- L("t08_curvas.csv")
   nom <- c(imc_madre = "IMC de la madre", imc_padre = "IMC del padre", talla_madre = "Talla de la madre (cm)", ingreso_uc_imputado = "Ingreso del hogar ($ por adulto)",
            dias_desayuno = "Días que desayuna", horas_sedentarias = "Horas sedentarias por día", hacinamiento = "Personas por cuarto")
+  planas <- pa[, .(rango = diff(range(efecto))), variable][rango < .05, variable]   # términos que la selección eliminó
+  pa <- pa[!variable %in% planas]
   pa[, variable := factor(nom[variable], nom[unique(variable)])]
   g <- ggplot(pa, aes(x, efecto)) + geom_hline(yintercept = 0, colour = TINTA, linewidth = .4) +
-    geom_ribbon(aes(ymin = li, ymax = ls), alpha = .2, fill = "#2a78d6") + geom_line(colour = "#2a78d6", linewidth = 1.2) +
-    facet_wrap(~variable, scales = "free_x", ncol = 4, labeller = label_wrap_gen(14)) + scale_x_continuous(n.breaks = 3) + scale_y_continuous(breaks = c(-1, 0, 1)) + coord_cartesian(ylim = c(-1, 1.3)) +
+    geom_ribbon(aes(ymin = li, ymax = ls), alpha = .3, fill = "#2a78d6") + geom_line(colour = "#2a78d6", linewidth = 1.2) +
+    facet_wrap(~variable, scales = "free_x", ncol = 3, labeller = label_wrap_gen(22)) + scale_x_continuous(n.breaks = 4) + scale_y_continuous(breaks = c(-1, 0, 1)) + coord_cartesian(ylim = c(-1, 1.3)) +
     labs(title = "El IMC de la madre y del padre sube el riesgo casi en línea recta", x = NULL, y = "Efecto parcial (logit)",
          caption = paste("GAM con curvas penalizadas; ingreso y hacinamiento quedan planos. Banda: ±2 errores estándar.", FUENTE)) + estilo
-  guardar("h2_gam.png", g, w = 14, h = 6.4)
+  guardar("h2_gam.png", g, w = 13, h = 6.4)
 }
 if (file.exists("outputs/t11_mapa.csv")) {
   m <- L("t11_mapa.csv")

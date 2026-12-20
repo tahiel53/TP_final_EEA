@@ -36,42 +36,51 @@ panel <- function(d, titulo) {
   d <- copy(d); d[, arriba := pct >= max(pct), by = educ]
   ggplot(d, aes(educ, pct, colour = quien, group = quien)) + geom_line(linewidth = 1.2) +
     geom_errorbar(aes(ymin = li, ymax = ls), width = .06, linewidth = 1) + geom_point(size = 4.5) +
-    geom_text(aes(y = ifelse(arriba, ls, li), label = paste0(coma(pct), " %"), vjust = ifelse(arriba, -.5, 1.4)), size = TX, fontface = "bold", show.legend = FALSE) +
+    geom_text(aes(y = ifelse(arriba, ls, li), label = paste0(coma(pct), " %"), vjust = ifelse(arriba, -.5, 1.4),
+                  hjust = ifelse(as.integer(educ) == 1, 1, ifelse(as.integer(educ) == nlevels(educ), 0, .5)),
+                  x = as.integer(educ) + ifelse(as.integer(educ) == 1, -.05, ifelse(as.integer(educ) == nlevels(educ), .05, 0))),
+              size = TX, fontface = "bold", show.legend = FALSE) +
     scale_colour_manual(values = COL) + scale_y_continuous(limits = c(10, 52), breaks = seq(10, 50, 10), labels = pct) +
     labs(x = NULL, y = NULL, title = titulo) + E + theme(plot.title = element_text(size = 19, face = "bold"), panel.grid.major.x = element_blank())
 }
-G("eslabon", (panel(pa, "Padres de los chicos (ENNyS 2)") + labs(y = "Con obesidad")) + panel(ad, "Todos los adultos (ENFR 2018)") +
+pint <- ad[1, 2 * pnorm(-abs(interaccion / interaccion_ee))]       # interacción educación x sexo (cuaderno 17)
+G("eslabon", (panel(pa, "Padres de los chicos (ENNyS 2)") + labs(y = "Con obesidad")) +
+  (panel(ad, "Todos los adultos (ENFR 2018)") + labs(subtitle = paste0("Gradiente distinto por sexo: p ", ifelse(pint < .001, "< 0,001", paste("=", coma(pint, 3))))) +
+   theme(plot.subtitle = element_text(size = 16, colour = "#444444"))) +
   plot_layout(widths = c(2, 3)), h = 5.4)
 
 # 3. ¿Edad o informante? 10-17 partido en 10-12 (responde un adulto) y 13-17 (responde el chico)
 inf <- L("t18_informante.csv")[medida != "total"]
 GR <- c("6-9 (responde un adulto)" = "6-9 años · contesta un adulto", "10-12 (responde un adulto)" = "10-12 años · contesta un adulto",
         "13-17 (responde el adolescente)" = "13-17 años · contesta el chico")
-inf[, `:=`(g = factor(GR[grupo], unname(GR)), bl = factor(medida, rev(c("familiar", "conductual", "socioeconómico")), rev(c("Familia", "Conducta", "Socioeconómico"))))]
+inf[, `:=`(g = factor(GR[grupo], unname(GR)), bl = factor(medida, rev(c("familiar", "socioeconómico", "conductual")), rev(c("Familia", "Socioeconómico", "Conducta"))))]
 pd3 <- position_dodge(width = -.75)
 G("informante", ggplot(inf, aes(valor, bl, colour = g, group = g)) + geom_vline(xintercept = 0, colour = TINTA, linewidth = .6) +
   geom_linerange(aes(xmin = li, xmax = ls), linewidth = 1.5, position = pd3) + geom_point(size = 4.6, position = pd3) +
   geom_text(aes(x = ls, label = coma(valor, 1)), hjust = -.3, size = TX, colour = TINTA, position = pd3, show.legend = FALSE) +
-  scale_colour_manual(values = c("#86b6ef", "#0d366b", "#f47230")) + scale_x_continuous(expand = expansion(mult = c(.03, .1))) +
+  scale_colour_manual(values = c("#86b6ef", "#2a78d6", "#0d366b")) + scale_x_continuous(expand = expansion(mult = c(.03, .1)), labels = function(v) coma(v, 1)) +
   labs(x = "Puntos de devianza explicada (Shapley, IC 95 %)", y = NULL) +
-  E + theme(panel.grid.major.y = element_blank(), axis.text.y = element_text(colour = TINTA, size = 22), legend.direction = "vertical"), h = 6)
+  E + theme(panel.grid.major.y = element_blank(), axis.text.y = element_text(colour = TINTA, size = 22), axis.text.x = element_text(size = 18),
+            legend.direction = "vertical", legend.text = element_text(size = 19)), h = 6)
 
 # 4. ¿ENNyS 2 y la UCA miden lo mismo? ----------------------------------------
-u <- L("t07_comparabilidad_uca.csv"); setnames(u, c("ind", "ENNyS 2", "UCA"))
+# Porcentajes con IC 95 % y diferencia con p corregido por Holm (R/intervalos_extra.R)
+u <- L("t20_uca_ic.csv")
 NU <- c(sin_cobertura = "Sin cobertura de salud", hacinamiento = "Hacinamiento", saneamiento = "Saneamiento deficiente",
         pantalla = "Exceso de pantallas", sin_deporte = "Sin deporte", transferencia = "Recibe transferencia")
-GU <- c("Condiciones del hogar: coinciden", "Hábitos de los chicos: difieren")
-u[, `:=`(a = round(100 * `ENNyS 2`), b = round(100 * UCA))]; u[, dif := abs(a - b)]
-u[, grupo := factor(GU[1 + (ind %in% c("pantalla", "sin_deporte"))], GU)]; setorder(u, dif)
-u[, y := factor(NU[ind], NU[ind])]
-ul <- melt(u, id.vars = c("y", "grupo"), measure.vars = c("ENNyS 2", "UCA"), variable.name = "fuente", value.name = "p")
-G("uca", ggplot(ul, aes(100 * p, y)) +
-  geom_line(aes(group = y), colour = "#c5cad3", linewidth = 4) + geom_point(aes(colour = fuente), size = 7) +
-  geom_text(data = u, aes(x = 100 * pmin(`ENNyS 2`, UCA), y = y, label = pct(pmin(a, b))), hjust = 1.3, size = TX, colour = TINTA) +
-  geom_text(data = u, aes(x = 100 * pmax(`ENNyS 2`, UCA), y = y, label = pct(pmax(a, b))), hjust = -.3, size = TX, colour = TINTA) +
-  geom_text(data = u, aes(x = 108, y = y, label = dif), size = TX + .6, fontface = "bold", colour = TINTA) +
-  geom_text(data = data.table(grupo = factor(GU[1], GU), y = factor(NU["saneamiento"], levels(u$y))), aes(x = 108, y = y), label = "Diferencia (puntos)",
-            vjust = -2.2, size = TX - 1.2, colour = "#666666") +
+GU <- c("Condiciones del hogar: diferencias chicas", "Hábitos de los chicos: diferencias grandes")
+u[, dif_abs := abs(dif)][, grupo := factor(GU[1 + (indicador %in% c("pantalla", "sin_deporte"))], GU)]; setorder(u, dif_abs)
+u[, y := factor(NU[indicador], NU[indicador])]
+u[, et := paste0(round(dif_abs), ifelse(p_holm < .05, "*", ""))]
+ul <- rbind(u[, .(y, grupo, fuente = "ENNyS 2", p = ennys, li = ennys_li, ls = ennys_ls)], u[, .(y, grupo, fuente = "UCA", p = uca, li = uca_li, ls = uca_ls)])
+G("uca", ggplot(ul, aes(p, y)) +
+  geom_line(aes(group = y), colour = "#c5cad3", linewidth = 4) +
+  geom_errorbarh(aes(xmin = li, xmax = ls, colour = fuente), height = .28, linewidth = 1.1) + geom_point(aes(colour = fuente), size = 6) +
+  geom_text(data = u, aes(x = pmin(ennys_li, uca_li), y = y, label = pct(round(pmin(ennys, uca)))), hjust = 1.25, size = TX, colour = TINTA) +
+  geom_text(data = u, aes(x = pmax(ennys_ls, uca_ls), y = y, label = pct(round(pmax(ennys, uca)))), hjust = -.25, size = TX, colour = TINTA) +
+  geom_text(data = u, aes(x = 108, y = y, label = et), size = TX + .6, fontface = "bold", colour = TINTA) +
+  geom_text(data = data.table(grupo = factor(GU[1], GU), y = factor(levels(u$y)[sum(u$grupo == GU[1])], levels(u$y))), aes(x = 108, y = y),
+            label = "Diferencia (puntos)", vjust = -2.2, size = TX - 1.2, colour = "#666666") +
   geom_text(data = u[, .(y = factor(y[.N], levels(u$y))), by = grupo], aes(x = 8, y = y), label = GU, hjust = 0, vjust = -1.7,
             size = TX, fontface = "bold", colour = TINTA) +
   facet_grid(grupo ~ ., scales = "free_y", space = "free_y") +
@@ -90,7 +99,7 @@ x[, `:=`(caso = factor(caso, rev(caso)), tipo = factor(ifelse(entrena == sub(" 2
 G("externa", ggplot(x, aes(auc, caso, colour = tipo)) + geom_vline(xintercept = .5, linetype = 2, linewidth = 1, colour = TINTA) +
   geom_linerange(aes(xmin = li, xmax = ls), linewidth = 1.8) + geom_point(size = 6) +
   geom_text(aes(x = ls, label = coma(auc, 2)), hjust = -.35, size = TX, colour = TINTA, show.legend = FALSE) +
-  annotate("text", x = .502, y = .55, hjust = 0, label = "azar", size = TX - .6, colour = TINTA) +
+  annotate("text", x = .503, y = 4.42, hjust = 0, label = "azar", size = TX - .6, colour = TINTA) +
   scale_colour_manual(values = c("#0d366b", "#f47230")) + scale_x_continuous(limits = c(.47, .72), breaks = c(.5, .6, .7), labels = function(v) coma(v, 1)) +
   labs(x = "AUC (IC 95 %)", y = NULL) + E + theme(panel.grid.major.y = element_blank(), axis.text.y = element_text(colour = TINTA, size = 18)), h = 4.8)
 
@@ -102,8 +111,27 @@ zonas <- data.table(x0 = c(-3, -2, 1, 2), x1 = c(-2, 1, 2, 4), z = c("Delgadez",
 G("intervalos", ggplot(ic) + geom_rect(data = zonas, aes(xmin = x0, xmax = x1, ymin = .4, ymax = 3.9), fill = zonas$col) +
   geom_vline(xintercept = c(-2, 1, 2), colour = "#9aa3af", linewidth = .5) +
   geom_text(data = zonas, aes(x = (x0 + x1) / 2, y = 3.68, label = z), size = TX, colour = TINTA, fontface = "bold") +
-  geom_segment(aes(x = lo, xend = hi, y = as.integer(escenario), yend = as.integer(escenario)), linewidth = 7, colour = "#2a78d6") +
+  geom_errorbarh(aes(xmin = lo, xmax = hi, y = as.integer(escenario)), height = .32, linewidth = 2.2, colour = "#2a78d6") +
   geom_text(aes(x = lo, y = as.integer(escenario), label = coma(lo, 1)), hjust = 1.25, size = TX, colour = TINTA) +
   geom_text(aes(x = hi, y = as.integer(escenario), label = coma(hi, 1)), hjust = -.25, size = TX, colour = TINTA) +
   scale_x_continuous(limits = c(-3, 4), breaks = -3:4, expand = c(0, 0)) + scale_y_continuous(breaks = 1:3, labels = levels(ic$escenario), limits = c(.4, 3.9), expand = c(0, 0)) +
   labs(x = "Puntaje z de IMC para la edad", y = NULL) + E + theme(panel.grid = element_blank(), axis.text.y = element_text(colour = TINTA)), h = 4.8)
+
+# 7. Adultos: ¿el gradiente educativo resiste el ajuste? (R/adultos_ajuste.R) ------
+aj <- L("t20_adultos_ajuste.csv")
+MOD <- c("Edad y región", "+ ingreso, cobertura y hábitos")
+aj[, `:=`(modelo = factor(modelo, MOD), sexo = factor(sexo, c("Mujeres", "Varones")),
+          educ = factor(paste(educ, "vs. hasta primario"), rev(c("Secundario vs. hasta primario", "Superior vs. hasta primario"))))]
+pint <- unique(aj[, .(modelo, p_interaccion)]); fp <- function(p) ifelse(p < .001, "< 0,001", paste("=", coma(p, 3)))
+sub_int <- paste0("Superior vs. primario, mujeres frente a varones: p ", fp(pint$p_interaccion[1]), " (edad y región) y p ", fp(pint$p_interaccion[2]), " (con ingreso y hábitos)")
+aj[, y := as.integer(educ) + ifelse(modelo == MOD[1], .17, -.17)]
+G("adultos_ajuste", ggplot(aj, aes(dif, y, colour = modelo)) + geom_vline(xintercept = 0, colour = TINTA, linewidth = .6) +
+  geom_linerange(aes(xmin = li, xmax = ls), linewidth = 1.6) + geom_point(size = 4.6) +
+  geom_text(aes(x = ls, label = coma(dif, 1)), hjust = -.3, size = TX - .6, colour = TINTA, show.legend = FALSE) +
+  scale_y_continuous(breaks = 1:2, labels = levels(aj$educ), expand = expansion(add = .35)) +
+  facet_wrap(~sexo, ncol = 1) + scale_colour_manual(values = setNames(c("#86b6ef", "#0d366b"), MOD)) +
+  scale_x_continuous(breaks = seq(-20, 10, 5), labels = function(v) ifelse(v > 0, paste0("+", v), v), expand = expansion(mult = c(.03, .08))) +
+  labs(x = "Diferencia de obesidad, en puntos porcentuales (IC 95 %)", y = NULL, subtitle = sub_int) +
+  E + theme(panel.grid.major.y = element_blank(), axis.text.y = element_text(colour = TINTA, size = 18), strip.text = element_text(size = 20),
+            plot.subtitle = element_text(size = 16, colour = "#444444")), h = 5.8)
+print(unique(aj[, .(modelo, p_interaccion)]))

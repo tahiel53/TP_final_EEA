@@ -33,7 +33,7 @@ R 4.5 y Quarto. Paquetes: data.table, ggplot2, glmnet, lightgbm, quantreg, haven
 El diseño muestral se resuelve con bootstrap de Rao-Wu programado en `R/funciones.R` (no requiere `survey`).
 
 1. Bajar los datos según `data/README.md`.
-2. Desde `notebooks/`, renderizar `01_curado`, `06_modelo_predictivo`, `07_todas_las_bases`, `08_gam`, `09_clima`, `10_smn`, `11_clima_predictor`, `12_clima_territorio`, `13_edad_region`, `14_factores` y `15_base_unificada`, en ese orden; después `Rscript R/figuras_diapo.R` y `Rscript R/figuras_h2.R` desde la raíz (todas las figuras de la presentación) y, desde `notebooks/`, `Rscript ../R/control_tamano.R` y `Rscript ../R/descriptivos.R` (antes de `09`, correr `Rscript R/bajar_clima.R` desde la raíz). Luego, desde `notebooks/`, `16_escalera_socio` y `17_adultos_enfr`, desde la raíz `Rscript R/control_informante.R` (usa las predicciones del cuaderno 13) y `Rscript R/figuras_complemento.R`.
+2. Desde `notebooks/`, renderizar `01_curado`, `06_modelo_predictivo`, `07_todas_las_bases`, `08_gam`, `09_clima`, `10_smn`, `11_clima_predictor`, `12_clima_territorio`, `13_edad_region`, `14_factores` y `15_base_unificada`, en ese orden; después, desde `notebooks/`, `Rscript ../R/control_tamano.R` y `Rscript ../R/descriptivos.R` (antes de `09`, correr `Rscript R/bajar_clima.R` desde la raíz). Luego, desde `notebooks/`, `16_escalera_socio` y `17_adultos_enfr`, desde la raíz `Rscript R/control_informante.R` (usa las predicciones del cuaderno 13). Desde `notebooks/`, `Rscript ../R/intervalos_extra.R` y `Rscript ../R/adultos_ajuste.R` (intervalos de las figuras y ajuste de adultos), y por último, desde la raíz, `Rscript R/figuras_diapo.R`, `Rscript R/figuras_h2.R` y `Rscript R/figuras_complemento.R`.
 
 ## Estructura
 
@@ -44,7 +44,9 @@ R/mapa.R             contornos de provincias (IGN) simplificados para el mapa
 R/figuras_diapo.R     figuras grandes de la presentación (outputs/d_*.png)
 R/figuras_h2.R       figuras h2_* de la presentación
 R/figuras_complemento.R  escalera socioeconómica y complemento de adultos
-R/control_tamano.R   control por tamaño de muestra
+R/control_tamano.R   control por tamaño de muestra (30 sorteos, en paralelo)
+R/intervalos_extra.R intervalos bootstrap para las figuras (cuantiles, calibración, decisión, UCA, sesgo)
+R/adultos_ajuste.R   gradiente educativo en adultos con y sin ajuste por ingreso y hábitos
 R/curado_completo.R  de las 1.830 columnas a las variables del modelo, con su inventario
 R/modelado.R         matrices, boosting y validación cruzada
 R/bajar_clima.R      centroides de departamento y climatología

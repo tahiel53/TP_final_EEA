@@ -10,7 +10,10 @@ BL <- lapply(MAPA, function(f) unlist(FAMILIAS[f], use.names = FALSE))
 S <- unlist(lapply(0:3, function(k) combn(names(BL), k, simplify = FALSE)), recursive = FALSE)
 clave <- function(s) if (length(s)) paste(sort(s), collapse = "+") else "base"
 meta <- d[, sum(grupo == "6-9")]
-res <- rbindlist(lapply(1:5, function(r) {
+# 30 sorteos (los 5 primeros son los de la versión anterior), repartidos entre los núcleos disponibles
+NUCLEOS <- max(1, parallel::detectCores() - 3)
+res <- rbindlist(parallel::mclapply(1:30, mc.cores = NUCLEOS, mc.preschedule = FALSE, FUN = function(r) {
+  message(format(Sys.time(), "%H:%M"), " empieza el sorteo ", r)
   set.seed(100 + r)
   k <- d[grupo == "10-17"]; u <- sample(unique(k$upm))
   n <- k[, .N, upm][match(u, upm), cumsum(N)]
@@ -27,6 +30,7 @@ res <- rbindlist(lapply(1:5, function(r) {
     otros <- setdiff(names(BL), b)
     con <- unlist(lapply(0:2, function(j) combn(otros, j, simplify = FALSE)), recursive = FALSE)
     sum(sapply(con, function(s) factorial(length(s)) * factorial(2 - length(s)) / 6 * (v[[clave(c(s, b))]] - v[[clave(s)]]))) })
+  message(format(Sys.time(), "%H:%M"), " termina el sorteo ", r)
   data.table(sorteo = r, n = nrow(k), bloque = c(names(BL), "total"), valor = c(sh, v[[clave(names(BL))]]))
 }))
 fwrite(res, "../outputs/t13_control_tamano.csv")

@@ -9,7 +9,11 @@ EDAD <- c("2-5" = "#86b6ef", "6-9" = "#2a78d6", "10-17" = "#0d366b")
 BLOQUE <- c(familiar = "#257de0", socioeconómico = "#f47230", conductual = "#00b894")
 AZUL_BAJO <- "#eef5fd"; AZUL_ALTO <- "#0d366b"
 
-estilo_base <- function(base = 15) theme_minimal(base_size = base, base_family = "Segoe UI") +
+# Segoe UI si está instalada (Windows); si no, Arial. Pedir una fuente que no existe hace que el
+# sistema elija otra, y en macOS la negrita de ese reemplazo hace caer a R al guardar con ragg.
+FUENTE_GRAF <- if (requireNamespace("systemfonts", quietly = TRUE) &&
+                   grepl("segoe", tolower(systemfonts::match_fonts("Segoe UI")$path))) "Segoe UI" else "Arial"
+estilo_base <- function(base = 15) theme_minimal(base_size = base, base_family = FUENTE_GRAF) +
   theme(text = element_text(colour = TINTA), axis.text = element_text(colour = GRIS), panel.grid.minor = element_blank(),
         panel.grid.major = element_line(colour = LINEA, linewidth = .4), legend.position = "top", legend.justification = "left",
         legend.margin = margin(0, 0, 0, 0), plot.title = element_text(face = "bold", size = base + 4), plot.title.position = "plot",
