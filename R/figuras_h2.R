@@ -93,9 +93,9 @@ if (file.exists("outputs/t08_curvas.csv") && file.exists("outputs/t08_seleccion.
     geom_ribbon(aes(ymin = li, ymax = ls), alpha = .2, colour = NA) + geom_line(linewidth = 1.3) +
     facet_wrap(~et, scales = "free_x", ncol = 3, labeller = label_wrap_gen(30)) +
     scale_colour_manual(values = cols, guide = "none") + scale_fill_manual(values = cols, guide = "none") +
-    scale_x_continuous(n.breaks = 4) + scale_y_continuous(breaks = c(-1, 0, 1)) + coord_cartesian(ylim = c(-1.1, 1.3)) +
+    scale_x_continuous(n.breaks = 4) + scale_y_continuous(breaks = c(-1, 0, 1)) + coord_cartesian(ylim = c(-1.6, 1.8)) +
     labs(title = "Solo el IMC de los padres tiene un efecto marcado", x = NULL, y = "Efecto parcial (logit)",
-         caption = paste("GAM con curvas penalizadas. Tres variables continuas por bloque, las de mayor importancia en el boosting, salvo posibles consecuencias del peso (bebidas light). Banda: ±2 errores estándar, sin descontar la selección de variables.", FUENTE)) + estilo_base(13)
+         caption = paste("GAM con curvas penalizadas. Tres variables continuas por bloque, las de mayor importancia en el boosting, salvo posibles consecuencias del peso (bebidas light). Banda: IC 95 % bootstrap de Rao-Wu, sin descontar la selección de variables.", FUENTE)) + estilo_base(13)
   guardar("h2_gam.png", g, w = 14, h = 6.9)
 }
 if (file.exists("outputs/t11_mapa.csv")) {

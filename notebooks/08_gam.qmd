@@ -125,6 +125,20 @@ parcial <- function(modelo, v, filtro = rep(TRUE, nrow(datos)), etiqueta = v, gr
 }
 ver <- intersect(VER, curvas)
 pa <- rbindlist(lapply(ver, function(v) parcial(final, v)))
+# Bandas: el error estándar de bam supone muestra simple; aquí se rehace el modelo final con los pesos replicados del
+# bootstrap de Rao-Wu (conglomerados y estratos) y la banda es el efecto ± 1,96 desvíos entre réplicas.
+B_BANDAS <- as.integer(Sys.getenv("B_BANDAS", "100"))
+rw_g <- pesos_replicados(d, B_BANDAS); w0 <- datos$w
+E <- lapply(ver, function(v) matrix(NA_real_, 100, B_BANDAS)); names(E) <- ver
+for (b in seq_len(B_BANDAS)) {
+  datos$w <- rw_g[, b] / mean(rw_g[, b])
+  mb <- ajusta(formula_gam(SEL), rep(TRUE, nrow(d)))
+  for (v in ver) E[[v]][, b] <- parcial(mb, v)$efecto
+}
+datos$w <- w0
+pa[, `:=`(li_ingenuo = li, ls_ingenuo = ls)]
+pa[, de := as.vector(unlist(lapply(ver, function(v) apply(E[[v]], 1, sd))))]
+pa[, `:=`(li = efecto - 1.96 * de, ls = efecto + 1.96 * de)]
 fwrite(pa, "../outputs/t08_curvas.csv")
 g <- ggplot(pa, aes(x, efecto)) + geom_hline(yintercept = 0, linetype = 2) + geom_ribbon(aes(ymin = li, ymax = ls), alpha = .2, fill = PALETA[1]) +
   geom_line(linewidth = .9, colour = PALETA[1]) + facet_wrap(~factor(variable, ver), scales = "free_x", ncol = 3) + coord_cartesian(ylim = c(-1, 1.3)) +
