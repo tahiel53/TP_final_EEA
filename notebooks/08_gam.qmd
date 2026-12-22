@@ -85,11 +85,23 @@ fwrite(t1, "../outputs/t08_desempeno.csv"); knitr::kable(t1, digits = 3)
 
 ## Las curvas
 
-Modelo ajustado con todos los chicos sobre las variables elegidas más las que se quieren mirar. Las bandas no descuentan
-haber elegido las variables con los mismos datos.
+Modelo ajustado con todos los chicos sobre las variables que elige el elastic net más las que se quieren mirar. Las que se
+miran se eligen con una regla fijada de antemano y la misma para los tres bloques: **en cada bloque, las tres variables
+continuas (con curva) de mayor importancia en el boosting** (`t06_shap.csv`). Se descartan las que pueden ser consecuencia
+del peso y no causa (`CONSECUENCIA`: las bebidas light). Las agrupaciones en bloques son las de `R/control_tamano.R`. Las
+bandas no descuentan haber elegido las variables con los mismos datos.
 
 ```{r}
-VER <- c("imc_madre", "imc_padre", "talla_madre", "ingreso_uc_imputado", "dias_desayuno", "frec_pasteleria", "horas_sedentarias", "hacinamiento")
+MAPA <- list(familiar = c("madre y padre", "hogar", "primera infancia y salud"),
+             socioeconómico = c("socioeconómico", "vivienda", "asistencia y compras"),
+             conductual = c("alimentación", "actividad y sueño", "escuela"))
+CONSECUENCIA <- "frec_bebidas_light"   # puede ser consecuencia del exceso de peso, no causa
+sh <- fread("../outputs/t06_shap.csv")
+sel_bloque <- rbindlist(lapply(names(MAPA), function(b) {
+  v <- setdiff(intersect(unlist(FAMILIAS[MAPA[[b]]], use.names = FALSE), curvas), CONSECUENCIA)
+  sh[variable %in% v][order(-importancia)][1:3][, bloque := b] }))
+fwrite(sel_bloque, "../outputs/t08_seleccion.csv"); print(sel_bloque)
+VER <- sel_bloque$variable
 SEL <- union(elige(rep(TRUE, nrow(d))), VER)
 final <- ajusta(formula_gam(SEL), rep(TRUE, nrow(d)))
 s <- summary(final)
@@ -113,9 +125,23 @@ parcial <- function(modelo, v, filtro = rep(TRUE, nrow(datos)), etiqueta = v, gr
 }
 ver <- intersect(VER, curvas)
 pa <- rbindlist(lapply(ver, function(v) parcial(final, v)))
+# Bandas: el error estándar de bam supone muestra simple; aquí se rehace el modelo final con los pesos replicados del
+# bootstrap de Rao-Wu (conglomerados y estratos) y la banda es el efecto ± 1,96 desvíos entre réplicas.
+B_BANDAS <- as.integer(Sys.getenv("B_BANDAS", "100"))
+rw_g <- pesos_replicados(d, B_BANDAS); w0 <- datos$w
+E <- lapply(ver, function(v) matrix(NA_real_, 100, B_BANDAS)); names(E) <- ver
+for (b in seq_len(B_BANDAS)) {
+  datos$w <- rw_g[, b] / mean(rw_g[, b])
+  mb <- ajusta(formula_gam(SEL), rep(TRUE, nrow(d)))
+  for (v in ver) E[[v]][, b] <- parcial(mb, v)$efecto
+}
+datos$w <- w0
+pa[, `:=`(li_ingenuo = li, ls_ingenuo = ls)]
+pa[, de := as.vector(unlist(lapply(ver, function(v) apply(E[[v]], 1, sd))))]
+pa[, `:=`(li = efecto - 1.96 * de, ls = efecto + 1.96 * de)]
 fwrite(pa, "../outputs/t08_curvas.csv")
 g <- ggplot(pa, aes(x, efecto)) + geom_hline(yintercept = 0, linetype = 2) + geom_ribbon(aes(ymin = li, ymax = ls), alpha = .2, fill = PALETA[1]) +
-  geom_line(linewidth = .9, colour = PALETA[1]) + facet_wrap(~factor(variable, ver), scales = "free_x", ncol = 4) + coord_cartesian(ylim = c(-1, 1.3)) +
+  geom_line(linewidth = .9, colour = PALETA[1]) + facet_wrap(~factor(variable, ver), scales = "free_x", ncol = 3) + coord_cartesian(ylim = c(-1, 1.3)) +
   labs(x = NULL, y = "Efecto parcial (logit)") + tema
 ggsave("../outputs/f08_curvas.png", g, width = 11, height = 6.5, dpi = 150); g
 ```
