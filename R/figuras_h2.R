@@ -75,19 +75,28 @@ g <- ggplot(o, aes(razon_odds, y, colour = aj)) + bandas(length(vs), log = TRUE)
   estilo + theme(panel.grid.major.y = element_blank(), panel.grid.minor.y = element_blank())
 guardar("h2_clima_or.png", g, h = 5.4)
 
-if (file.exists("outputs/t08_curvas.csv")) {
-  pa <- L("t08_curvas.csv")
-  nom <- c(imc_madre = "IMC de la madre", imc_padre = "IMC del padre", talla_madre = "Talla de la madre (cm)", ingreso_uc_imputado = "Ingreso del hogar ($ por adulto)",
-           dias_desayuno = "Días que desayuna", horas_sedentarias = "Horas sedentarias por día", hacinamiento = "Personas por cuarto")
-  planas <- pa[, .(rango = diff(range(efecto))), variable][rango < .05, variable]   # términos que la selección eliminó
-  pa <- pa[!variable %in% planas]
-  pa[, variable := factor(nom[variable], nom[unique(variable)])]
-  g <- ggplot(pa, aes(x, efecto)) + geom_hline(yintercept = 0, colour = TINTA, linewidth = .4) +
-    geom_ribbon(aes(ymin = li, ymax = ls), alpha = .3, fill = "#2a78d6") + geom_line(colour = "#2a78d6", linewidth = 1.2) +
-    facet_wrap(~variable, scales = "free_x", ncol = 3, labeller = label_wrap_gen(22)) + scale_x_continuous(n.breaks = 4) + scale_y_continuous(breaks = c(-1, 0, 1)) + coord_cartesian(ylim = c(-1, 1.3)) +
-    labs(title = "El IMC de la madre y del padre sube el riesgo casi en línea recta", x = NULL, y = "Efecto parcial (logit)",
-         caption = paste("GAM con curvas penalizadas; ingreso y hacinamiento quedan planos. Banda: ±2 errores estándar.", FUENTE)) + estilo
-  guardar("h2_gam.png", g, w = 13, h = 6.4)
+if (file.exists("outputs/t08_curvas.csv") && file.exists("outputs/t08_seleccion.csv")) {
+  # Nueve curvas: en cada bloque, las tres variables con curva de mayor importancia en el boosting
+  # (regla de notebooks/08_gam.qmd). Una columna por bloque; las filas siguen el orden de importancia.
+  pa <- L("t08_curvas.csv"); se <- L("t08_seleccion.csv")
+  nom <- c(imc_madre = "IMC de la madre", imc_padre = "IMC del padre", talla_madre = "Talla de la madre (cm)",
+           SD_CANT_MIEMBROS = "Integrantes del hogar", hacinamiento = "Personas por cuarto", ingreso_uc_imputado = "Ingreso por adulto ($)",
+           dias_desayuno = "Días que desayuna", dias_merienda = "Días que merienda", min_HO = "Actividad en el hogar (min por día)")
+  rot <- c(familiar = "Familiar", socioeconómico = "Socioeconómico", conductual = "Conductual")
+  se[, `:=`(rk = seq_len(.N), nombre = ifelse(variable %in% names(nom), nom[variable], variable)), by = bloque]
+  se <- se[order(rk, match(bloque, names(rot)))][, et := paste0(rot[bloque], " · ", nombre)]
+  pa[grepl("^(frec_|min_)", variable), x := expm1(x)]   # el modelo las usa en logaritmo
+  pa <- merge(pa, se[, .(variable, bloque, et)], by = "variable"); pa[, et := factor(et, se$et)]
+  cols <- setNames(BLOQUE[names(rot)], rot)
+  pa[, bl := rot[bloque]]
+  g <- ggplot(pa, aes(x, efecto, colour = bl, fill = bl)) + geom_hline(yintercept = 0, colour = TINTA, linewidth = .4, linetype = "dashed") +
+    geom_ribbon(aes(ymin = li, ymax = ls), alpha = .2, colour = NA) + geom_line(linewidth = 1.3) +
+    facet_wrap(~et, scales = "free_x", ncol = 3, labeller = label_wrap_gen(30)) +
+    scale_colour_manual(values = cols, guide = "none") + scale_fill_manual(values = cols, guide = "none") +
+    scale_x_continuous(n.breaks = 4) + scale_y_continuous(breaks = c(-1, 0, 1)) + coord_cartesian(ylim = c(-1.1, 1.3)) +
+    labs(title = "Solo el IMC de los padres tiene un efecto marcado", x = NULL, y = "Efecto parcial (logit)",
+         caption = paste("GAM con curvas penalizadas. Tres variables continuas por bloque, las de mayor importancia en el boosting, salvo posibles consecuencias del peso (bebidas light). Banda: ±2 errores estándar, sin descontar la selección de variables.", FUENTE)) + estilo_base(13)
+  guardar("h2_gam.png", g, w = 14, h = 6.9)
 }
 if (file.exists("outputs/t11_mapa.csv")) {
   m <- L("t11_mapa.csv")

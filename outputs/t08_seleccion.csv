@@ -1,0 +1,10 @@
+variable,importancia,bloque
+imc_madre,0.319434776031609,familiar
+imc_padre,0.0998282079047786,familiar
+talla_madre,0.0351092708689559,familiar
+hacinamiento,0.0310304764314682,socioeconómico
+SD_CANT_MIEMBROS,0.0222577148504735,socioeconómico
+ingreso_uc_imputado,0.00589448258535777,socioeconómico
+dias_desayuno,0.0533857361011641,conductual
+dias_merienda,0.0471926046030039,conductual
+min_HO,0.0379386600647656,conductual
